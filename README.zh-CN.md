@@ -98,7 +98,7 @@ agy-switch              # 命令行看板
 3. 在 Antigravity 内核对实际登录账号。CLI 登录和 App 登录可能不同。
 4. 点击“查当前 CLI 额度”。没有可确认的邮箱时只显示本次结果。
 
-从 4.10.1 起，**设置 → 实验功能** 只保留“界面汉化”，作用于 Windows 和 macOS 的独立 Antigravity App。[功能与兼容范围](docs/app-experiments.md)
+语言和主题设置只作用于 Switch 本身。此版本不再读取旧版的 App 汉化设置。
 
 ## 日常操作
 

@@ -1,4 +1,6 @@
-# Antigravity App translation / Antigravity App 汉化
+# Historical App translation feature
+
+This source build no longer provides App translation or the experiments commands. It ignores the old preference and preserves Switch’s own language and theme settings. The following instructions apply to older builds only.
 
 From 4.10.1, **Settings → Experimental Features** exposes only **Chinese interface**. Quick setup, individual client preferences and the permission-rule JSON editor have been removed. Existing Antigravity preferences are retained; removing these controls does not reset them.
 

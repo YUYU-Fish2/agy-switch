@@ -4,6 +4,14 @@ import test from 'node:test';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
+test('desktop and terminal cannot start or configure App translation', () => {
+  for (const file of ['lib.rs', 'modules/mod.rs', 'cli/mod.rs', 'cli/picker.rs', 'cli/workflows.rs']) {
+    const source = read('src-tauri/src/' + file);
+    assert.doesNotMatch(source, /app_experiments|app_transport|app_connection|experiments::|show_experiments|mod experiments;/);
+  }
+  assert.doesNotMatch(read('src-tauri/build.rs'), /get_app_experiments|set_app_translation/);
+});
+
 test('every app command has an explicit window capability', () => {
   const invoke = read('src-tauri/src/lib.rs').split('.invoke_handler(tauri::generate_handler![')[1].split('])')[0];
   const registered = [...invoke.matchAll(/::(\w+),/g)].map(([, name]) => name);

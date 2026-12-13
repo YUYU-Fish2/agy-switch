@@ -10,7 +10,6 @@ import UpdateSettings from '../components/settings/UpdateSettings';
 import DesktopSettings from '../components/settings/DesktopSettings';
 import DashboardSettings from '../components/settings/DashboardSettings';
 import ModelDisplaySettings from '../components/settings/ModelDisplaySettings';
-import ExperimentalSettings from '../components/settings/ExperimentalSettings';
 import NetworkSettings from '../components/settings/NetworkSettings';
 import SettingsNavigation, { SETTINGS_SECTIONS, SettingsSection } from '../components/settings/SettingsNavigation';
 import '../components/settings/SettingsLayout.css';
@@ -273,7 +272,6 @@ function Settings() {
             </div>
         ),
         autoSwitch: <section className="rounded-2xl border border-base-300 p-5 text-sm leading-6">{t('accounts.official_mode')}</section>,
-        experimental: <ExperimentalSettings active={section === 'experimental'} />,
     };
 
     return (

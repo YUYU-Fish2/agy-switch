@@ -98,7 +98,7 @@ For terminal use only, download the **Linux AMD64 console tarball**. Desktop tra
 3. Check the active account in Antigravity. CLI and App sessions may differ.
 4. Choose Check CLI usage. Results without a confirmed email stay in the session view.
 
-From 4.10.1, **Settings → Experimental Features** offers **Chinese interface** for standalone Antigravity App on Windows and macOS. [Scope and compatibility](docs/app-experiments.md)
+Language and theme preferences apply to Switch only. This build ignores the old App translation setting.
 
 ## Everyday use
 

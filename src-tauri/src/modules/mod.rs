@@ -10,7 +10,7 @@ pub(crate) mod app_hub;
 #[cfg(target_os = "windows")]
 #[cfg(test)]
 pub(crate) mod app_state_recovery;
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(test)]
 pub(crate) mod app_metadata_macos;
 #[cfg(test)]
 pub mod cli_credentials;
@@ -49,9 +49,4 @@ pub mod native_menu;
 pub mod auto_switch;
 #[cfg(test)]
 pub(crate) mod agent_activity;
-pub(crate) mod app_transport;
-pub(crate) mod app_connection;
-pub mod app_experiments;
-#[cfg(any(target_os = "windows", test))]
-pub(crate) mod app_metadata_windows;
 pub mod updater;
