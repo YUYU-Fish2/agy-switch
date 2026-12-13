@@ -157,6 +157,16 @@ struct Response {
     quota: BTreeMap<String, Bucket>,
 }
 #[derive(Deserialize)]
+struct UsageGroup {
+    buckets: Vec<NamedBucket>,
+}
+#[derive(Deserialize)]
+struct NamedBucket {
+    id: String,
+    #[serde(flatten)]
+    bucket: Bucket,
+}
+#[derive(Deserialize)]
 struct Bucket {
     #[serde(alias = "remainingFraction")]
     remaining_fraction: Option<f64>,
@@ -218,7 +228,26 @@ fn parse(bytes: &[u8], now: i64) -> Result<(Option<String>, Usage), String> {
     {
         return Err(INVALID.into());
     }
-    let data: Response = serde_json::from_value(raw).map_err(|_| INVALID)?;
+    if raw.get("status").is_some_and(|status| status != "SUCCESS") {
+        return Err(INVALID.into());
+    }
+    let data = if let Some(groups) = raw.pointer("/command/data/groups") {
+        // The CLI's command envelope identifies a session, not a signed-in account.
+        // Only read quota buckets. Never infer identity from the response text.
+        if raw["status"] != "SUCCESS" || raw.get("quota").is_some() || raw.get("quotas").is_some() {
+            return Err(INVALID.into());
+        }
+        let groups = Vec::<UsageGroup>::deserialize(groups).map_err(|_| INVALID)?;
+        let mut quota = BTreeMap::new();
+        for entry in groups.into_iter().flat_map(|g| g.buckets) {
+            if quota.insert(entry.id, entry.bucket).is_some() {
+                return Err(INVALID.into());
+            }
+        }
+        Response { email: None, quota }
+    } else {
+        serde_json::from_value(raw).map_err(|_| INVALID)?
+    };
     if data.quota.is_empty() || data.quota.len() > 100 {
         return Err(INVALID.into());
     }
@@ -434,6 +463,56 @@ pub async fn usage() -> Result<Usage, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn grouped_usage_is_displayed_without_guessing_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = serde_json::json!({
+            "status": "SUCCESS", "conversation_id": "fixture-sensitive",
+            "response": "fixture-sensitive", "usage": {"total_tokens": 10},
+            "command": {"name": "usage", "data": {"groups": [
+                {"name": "Gemini", "buckets": [
+                    {"id": "gemini-5h", "name": "5 hours", "window": "5h",
+                     "remaining_fraction": 0, "reset_time": "2099-01-01T00:00:00Z"},
+                    {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.75}
+                ]},
+                {"name": "Other", "buckets": [
+                    {"id": "credits", "remaining_amount": 4},
+                    {"id": "3p-5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"}
+                ]}
+            ]}}
+        });
+        let usage = query_at(
+            dir.path(),
+            async { Ok(payload.to_string().into_bytes()) },
+            std::time::Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert!(usage.account_id.is_none());
+        assert!(!dir.path().join("accounts.json").exists());
+        assert!(!serde_json::to_string(&usage)
+            .unwrap()
+            .contains("fixture-sensitive"));
+        assert_eq!(usage.rows.len(), 4);
+        let row = |id: &str| usage.rows.iter().find(|r| r.name == id).unwrap();
+        assert_eq!(row("gemini-5h").remaining_fraction, Some(0.0));
+        assert_eq!(row("gemini-weekly").remaining_fraction, Some(0.75));
+        assert_eq!(row("credits").remaining_amount, Some(4.0));
+        assert_eq!(row("3p-5h").remaining_fraction, None);
+    }
+
+    #[test]
+    fn failed_or_ambiguous_usage_responses_are_rejected() {
+        for bytes in [
+            r#"{"status":"ERROR","quota":{"gemini-5h":{"remaining_fraction":1}}}"#,
+            r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#,
+            r#"{"status":"SUCCESS","quota":{"x":{"remaining_fraction":1}},"command":{"data":{"groups":[]}}}"#,
+            r#"{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"a","remaining_fraction":0},{"id":"a","remaining_fraction":1}]}]}}}"#,
+        ] {
+            assert!(parse(bytes.as_bytes(), 1).is_err());
+        }
+    }
+
     #[test]
     fn anonymous_zero_is_known_and_amounts_are_not_fractions() {
         let (email, u) = parse(br#"{"quota":{"gemini-5h":{"remaining_fraction":0,"reset_time":"2030-01-01T00:00:00Z"},"credits":{"remaining_amount":7}},"token":"secret"}"#, 1).unwrap();

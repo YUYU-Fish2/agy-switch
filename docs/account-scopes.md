@@ -24,6 +24,11 @@ and a newer observation are required to update that account's quota. An interven
 sign-in request invalidates the result. Anonymous values and absolute amounts can
 appear in the session view without changing an account. Reset times are estimates.
 
+For grouped `agy usage --json` output, Switch reads the buckets under
+`command.data.groups` after a successful command. These results describe only
+the current CLI session. Switch ignores the conversation ID and the response
+text and leaves saved accounts unchanged.
+
 
 ## Network routing
 
