@@ -63,7 +63,7 @@ export default function ModelDisplaySettings({ onClose, embedded = false }: Mode
     const { t } = useTranslation();
     const { config, saveConfig } = useConfigStore();
     const accounts = useAccountStore(state => state.accounts);
-    const refreshAllQuotas = useAccountStore(state => state.refreshAllQuotas);
+    const fetchAccounts = useAccountStore(state => state.fetchAccounts);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [isRefreshingRate, setIsRefreshingRate] = useState(false);
     const [liveRate, setLiveRate] = useState<number | null>(null);
@@ -220,7 +220,7 @@ export default function ModelDisplaySettings({ onClose, embedded = false }: Mode
         if (isRefreshing) return;
         setIsRefreshing(true);
         try {
-            await refreshAllQuotas();
+            await fetchAccounts();
             showToast(t('model_display.models_refreshed', '模型列表已更新'), 'success');
         } catch (err) {
             showToast(String(err), 'error');

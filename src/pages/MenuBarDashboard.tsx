@@ -1,3 +1,5 @@
+import { queryUsage, type OfficialUsage } from '../services/accountService';
+import { UsageDetails } from '../components/accounts/OfficialSession';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowLeftRight, Ban, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ExternalLink, Loader2, LogOut, RefreshCw, Settings, Users } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
@@ -61,6 +63,7 @@ export default function MenuBarDashboard() {
   const [appearance, setAppearance] = useState<Appearance | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [session, setSession] = useState<OfficialUsage | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -151,10 +154,10 @@ export default function MenuBarDashboard() {
     if (operation.current || busy) return;
     operation.current = true; setRefreshing(true); setError('');
     try {
-      const result = await request<{ failed: number }>('refresh_all_quotas');
-      await reload(); void readUsage();
-      if (mounted.current && result.failed) setError(zh ? String(result.failed) + ' 个账号刷新失败，已保留缓存' : String(result.failed) + ' accounts failed to refresh. Cached data retained.');
-    } catch { if (mounted.current) setError(zh ? '刷新失败，请重试' : 'Refresh failed. Retry.'); }
+      const result = await queryUsage();
+      if (mounted.current) setSession(result);
+      if (result.account_id) await reload();
+    } catch { if (mounted.current) setError(zh ? '请检查官方 agy 版本及登录状态' : 'Check your official agy version and sign-in.'); }
     finally { operation.current = false; if (mounted.current) setRefreshing(false); }
   };
   const switchAccount = async (id: string) => {
@@ -162,7 +165,8 @@ export default function MenuBarDashboard() {
     if (operation.current || busy || !target?.switchable || (snapshot?.current_identity_source === 'running_app' && id === snapshot.current_account_id)) return;
     operation.current = true; setSwitching(id); setError('');
     try {
-      await request('switch_account', { accountId: id }); await reload();
+      await request('switch_account', { accountId: id });
+      if (mounted.current) await request('hide_menu_bar_dashboard');
     } catch { await reload(); if (mounted.current) setError(zh ? '切换失败，请在 App 中检查账号状态' : 'Switch failed. Check this account in the app.'); }
     finally { operation.current = false; if (mounted.current) setSwitching(null); }
   };
@@ -170,9 +174,10 @@ export default function MenuBarDashboard() {
     <button aria-label={zh ? '上一页' : 'Previous page'} disabled={index === 0} onClick={() => update(index - 1)}><ChevronLeft size={13} /></button><span>{index + 1} / {total}</span><button aria-label={zh ? '下一页' : 'Next page'} disabled={index + 1 >= total} onClick={() => update(index + 1)}><ChevronRight size={13} /></button>
   </nav>;
   return <div className={'menubar-app ' + (preferences.show_weekly && preferences.display_scope !== 'other' && accounts.some(view => view.argonReported) ? 'has-argon-pools ' : '') + (appearance?.native_material ? 'native-material' : 'opaque-material') + (appearance?.high_contrast ? ' high-contrast' : '')} data-language={zh ? 'zh' : 'en'} data-platform={appearance?.platform || 'unknown'} data-material={appearance?.material_kind || (appearance?.native_material ? 'vibrancy' : 'opaque')}>
+    {session && <UsageDetails usage={session} onClose={() => setSession(null)} />}
     <header className="mb-header">
       <div className="mb-brand">{preferences.show_icons && <img src={logo} alt="" width="24" height="24" />}<div><span className="mb-eyebrow">AntiGravity Switch</span>{detail && <h1>{zh ? '智能切换' : 'Auto-switch'}</h1>}</div></div>
-      <div className="mb-header-actions">{detail && <button aria-label={zh ? '返回总览' : 'Back to overview'} onClick={() => setDetail(null)}><ArrowLeft size={16} /></button>}<button aria-label={zh ? '刷新全部额度' : 'Refresh all quotas'} disabled={busy || loading} onClick={() => void refresh()}><RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /></button><button aria-label={zh ? '偏好设置' : 'Settings'} onClick={() => openPage('settings')}><Settings size={16} /></button></div>
+      <div className="mb-header-actions">{detail && <button aria-label={zh ? '返回总览' : 'Back to overview'} onClick={() => setDetail(null)}><ArrowLeft size={16} /></button>}<button aria-label={zh ? '查询当前 CLI 额度' : 'Check current CLI usage'} disabled={busy || loading} onClick={() => void refresh()}><RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /></button><button aria-label={zh ? '偏好设置' : 'Settings'} onClick={() => openPage('settings')}><Settings size={16} /></button></div>
     </header>
     {!detail && <UsageOverview usage={usage} zh={zh} currencyMode={config?.quota_valuation?.currency ?? 'usd'} usdToCnyRate={config?.quota_valuation?.usd_to_cny_rate ?? 7.25} />}
     {!detail && preferences.show_aggregate && <section className="mb-overview" aria-label={zh ? '聚合额度' : 'Aggregate quotas'}>

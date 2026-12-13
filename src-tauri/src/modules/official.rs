@@ -1,0 +1,536 @@
+//! Explicit handoff and one read-only query to the installed official runtime.
+use super::account;
+use crate::models::{
+    quota::{QuotaBucket, QuotaGroup},
+    Account, QuotaData, TokenData,
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf, process::Stdio};
+use tokio::io::AsyncReadExt;
+
+const UNAVAILABLE: &str = "official_usage_unavailable";
+const INVALID: &str = "official_usage_unknown";
+const LIMIT: u64 = 256 * 1024;
+
+fn empty_token() -> TokenData {
+    TokenData::new(
+        String::new(),
+        String::new(),
+        0,
+        None,
+        None,
+        None,
+        false,
+        None,
+    )
+}
+pub fn public_record(mut row: Account) -> Account {
+    row.token = empty_token();
+    row.device_profile = None;
+    row.validation_url = None;
+    row.validation_blocked_reason = None;
+    row.disabled_reason = None;
+    row
+}
+fn valid_email(email: &str) -> bool {
+    email.len() <= 254
+        && email.is_ascii()
+        && !email.contains(|c: char| c.is_control() || c.is_whitespace())
+        && email.split_once('@').is_some_and(|(a, b)| {
+            !a.is_empty()
+                && !b.contains('@')
+                && b.contains('.')
+                && !b.starts_with('.')
+                && !b.ends_with('.')
+        })
+}
+pub fn add_local(email: &str) -> Result<Account, String> {
+    let email = email.trim();
+    if !valid_email(email) {
+        return Err("invalid_email".into());
+    }
+    let _guard = crate::cli::SwitchLock::acquire(&account::get_data_dir()?)?;
+    account::add_account(email.to_string(), None, empty_token())
+        .map_err(|_| "local_add_failed".into())
+}
+
+pub fn executable() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    let paths = [dirs::data_local_dir()
+        .ok_or(UNAVAILABLE)?
+        .join(r"agy\bin\agy.exe")];
+    #[cfg(not(windows))]
+    let paths = {
+        let home = dirs::home_dir().ok_or(UNAVAILABLE)?;
+        [
+            home.join(".local/bin/agy"),
+            home.join(".agy/bin/agy"),
+            PathBuf::from("/opt/homebrew/bin/agy"),
+            PathBuf::from("/usr/local/bin/agy"),
+            PathBuf::from("/usr/bin/agy"),
+        ]
+    };
+    paths
+        .into_iter()
+        .find(|p| p.is_absolute() && p.is_file())
+        .ok_or_else(|| UNAVAILABLE.into())
+}
+
+pub fn target_email(id: &str) -> Result<String, String> {
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Err("account_unavailable".into());
+    }
+    let snapshot = super::account_dashboard::snapshot()?;
+    let mut rows = snapshot.accounts.iter().filter(|a| a.id == id);
+    let row = rows.next().ok_or("account_unavailable")?;
+    if rows.next().is_some()
+        || row.read_status != "loaded"
+        || row.disabled
+        || !valid_email(&row.email)
+    {
+        return Err("account_unavailable".into());
+    }
+    Ok(row.email.clone())
+}
+
+pub fn begin_login(id: &str, target: Option<&str>) -> Result<&'static str, String> {
+    let target = match target.unwrap_or("app") {
+        "app" | "app_cli" => "app",
+        "agy" => "agy",
+        "ide" => "ide",
+        _ => return Err("unsupported_target".into()),
+    };
+    let root = account::get_data_dir()?;
+    let _guard = crate::cli::SwitchLock::acquire(&root)?;
+    let _email = target_email(id)?;
+    // A generation shared with the CLI invalidates reads that straddle this handoff.
+    crate::utils::fs::write_atomic(
+        root.join("login-generation"),
+        uuid::Uuid::new_v4().as_bytes(),
+    )
+    .map_err(|_| "login_unavailable")?;
+    #[cfg(windows)]
+    if target != "ide" && super::chrome_profiles::launch(id, &_email, target)? {
+        return Ok("chrome_login");
+    }
+    if target == "agy" {
+        return Err("cli_profile_required".into());
+    }
+    open_client(target)?;
+    Ok("client_login")
+}
+
+/// Open the official UI without replaying historical command-line arguments.
+pub(super) fn open_client(target: &str) -> Result<(), String> {
+    let path = super::process::get_antigravity_executable_path(Some(target))
+        .filter(|p| p.is_absolute() && p.exists())
+        .ok_or("official_client_unavailable")?;
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = std::process::Command::new("/usr/bin/open");
+        c.arg(path);
+        c
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut command = std::process::Command::new(path);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "official_client_unavailable")?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Response {
+    #[serde(default, alias = "account_email")]
+    email: Option<String>,
+    #[serde(alias = "quotas")]
+    quota: BTreeMap<String, Bucket>,
+}
+#[derive(Deserialize)]
+struct Bucket {
+    #[serde(alias = "remainingFraction")]
+    remaining_fraction: Option<f64>,
+    #[serde(alias = "remainingAmount")]
+    remaining_amount: Option<f64>,
+    #[serde(alias = "resetTime")]
+    reset_time: Option<String>,
+    #[serde(default)]
+    disabled: bool,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Row {
+    name: String,
+    remaining_fraction: Option<f64>,
+    remaining_amount: Option<f64>,
+    reset_time: Option<String>,
+    disabled: bool,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Usage {
+    source: &'static str,
+    observed_at: i64,
+    pub account_id: Option<String>,
+    rows: Vec<Row>,
+}
+impl Usage {
+    pub fn summary(&self) -> String {
+        let mut text = String::from("agy usage --json");
+        for row in &self.rows {
+            let value = if row.disabled {
+                "disabled".into()
+            } else if let Some(f) = row.remaining_fraction {
+                format!("{:.1}%", f * 100.0)
+            } else {
+                row.remaining_amount
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "?".into())
+            };
+            text.push_str(&format!(
+                "\n{}  {}  {}",
+                row.name,
+                value,
+                row.reset_time.as_deref().unwrap_or("")
+            ));
+        }
+        text
+    }
+}
+fn parse(bytes: &[u8], now: i64) -> Result<(Option<String>, Usage), String> {
+    let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    if ["error", "api_key", "apiKey"]
+        .iter()
+        .any(|k| raw.get(*k).is_some_and(|v| !v.is_null()))
+        || ["auth_type", "auth_mode", "authType"].iter().any(|k| {
+            raw.get(*k)
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.to_ascii_lowercase().contains("api"))
+        })
+    {
+        return Err(INVALID.into());
+    }
+    let data: Response = serde_json::from_value(raw).map_err(|_| INVALID)?;
+    if data.quota.is_empty() || data.quota.len() > 100 {
+        return Err(INVALID.into());
+    }
+    let mut rows = vec![];
+    for (name, b) in data.quota {
+        if name.is_empty()
+            || name.len() > 80
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_- .".contains(&c))
+        {
+            return Err(INVALID.into());
+        }
+        let reset = b
+            .reset_time
+            .as_deref()
+            .map(chrono::DateTime::parse_from_rfc3339)
+            .transpose()
+            .map_err(|_| INVALID)?;
+        let usable = !b.disabled && !reset.as_ref().is_some_and(|t| t.timestamp() <= now);
+        rows.push(Row {
+            name,
+            disabled: b.disabled,
+            remaining_fraction: b
+                .remaining_fraction
+                .filter(|f| usable && (0.0..=1.0).contains(f)),
+            remaining_amount: b.remaining_amount.filter(|n| usable && *n >= 0.0),
+            reset_time: reset.map(|t| t.to_rfc3339()),
+        });
+    }
+    if !rows.iter().any(|r| {
+        r.disabled
+            || r.remaining_fraction.is_some()
+            || r.remaining_amount.is_some()
+            || r.reset_time.is_some()
+    }) {
+        return Err(INVALID.into());
+    }
+    Ok((
+        data.email.filter(|s| valid_email(s)),
+        Usage {
+            source: "agy usage --json",
+            observed_at: now,
+            account_id: None,
+            rows,
+        },
+    ))
+}
+
+// Only known windows can be represented in the existing account cache. Absolute
+// amounts, unrecognized windows and anonymous responses remain session-only.
+fn snapshot(usage: &Usage) -> Option<QuotaData> {
+    let mut groups: BTreeMap<String, Vec<QuotaBucket>> = BTreeMap::new();
+    for r in &usage.rows {
+        let Some((pool, window @ ("weekly" | "5h"))) = r.name.rsplit_once('-') else {
+            continue;
+        };
+        let (Some(f), Some(reset)) = (r.remaining_fraction, &r.reset_time) else {
+            continue;
+        };
+        let name = match pool {
+            "gemini" => "Gemini",
+            "3p" => "Claude / GPT",
+            "gemini-argon-wtu" => "Gemini 4 Argon",
+            "gemini-carbon-wtu" | "gemini-carbon" => "Gemini 4 Carbon",
+            _ => continue,
+        };
+        groups.entry(name.into()).or_default().push(QuotaBucket {
+            bucket_id: r.name.clone(),
+            window: window.into(),
+            remaining_fraction: f,
+            remaining_fraction_known: Some(true),
+            reset_time: reset.clone(),
+            display_name: None,
+            description: None,
+        });
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    let mut q = QuotaData::new();
+    q.last_updated = usage.observed_at;
+    q.quota_groups = Some(
+        groups
+            .into_iter()
+            .map(|(display_name, buckets)| QuotaGroup {
+                display_name,
+                description: None,
+                buckets,
+            })
+            .collect(),
+    );
+    Some(q)
+}
+async fn read_cli() -> Result<Vec<u8>, String> {
+    let exe = executable()?;
+    let mut cmd = tokio::process::Command::new(&exe);
+    cmd.current_dir(exe.parent().ok_or(UNAVAILABLE)?);
+    cmd.args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let mut child = cmd.spawn().map_err(|_| UNAVAILABLE)?;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .ok_or(UNAVAILABLE)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if bytes.len() as u64 > LIMIT || !child.wait().await.map_err(|_| UNAVAILABLE)?.success() {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(bytes)
+}
+fn generation(root: &std::path::Path) -> Result<Vec<u8>, String> {
+    match std::fs::read(root.join("login-generation")) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(_) => Err(UNAVAILABLE.into()),
+    }
+}
+async fn query() -> Result<Usage, String> {
+    query_at(
+        &account::get_data_dir()?,
+        read_cli(),
+        std::time::Duration::from_secs(15),
+    )
+    .await
+}
+
+async fn query_at(
+    root: &std::path::Path,
+    output: impl std::future::Future<Output = Result<Vec<u8>, String>>,
+    timeout: std::time::Duration,
+) -> Result<Usage, String> {
+    let before = generation(root)?;
+    let bytes = tokio::time::timeout(timeout, output)
+        .await
+        .map_err(|_| UNAVAILABLE)??;
+    if bytes.len() as u64 > LIMIT {
+        return Err(INVALID.into());
+    }
+    let (email, mut usage) = parse(&bytes, chrono::Utc::now().timestamp())?;
+    let _guard = crate::cli::SwitchLock::acquire(root)?;
+    if generation(root)? != before {
+        return Err("official_usage_stale".into());
+    }
+    let (Some(email), Some(quota)) = (email, snapshot(&usage)) else {
+        return Ok(usage);
+    };
+    let _write = account::lock_account_file_updates()?;
+    let Ok(index) = super::account_dashboard::snapshot_in_dir(root) else {
+        return Ok(usage);
+    };
+    let mut found = index
+        .accounts
+        .iter()
+        .filter(|a| a.email.eq_ignore_ascii_case(&email));
+    let (Some(row), None) = (found.next(), found.next()) else {
+        return Ok(usage);
+    };
+    if row.disabled
+        || row.read_status != "loaded"
+        || index
+            .accounts
+            .iter()
+            .filter(|other| other.id == row.id)
+            .count()
+            != 1
+    {
+        return Ok(usage);
+    }
+    let path = root.join("accounts").join(format!("{}.json", row.id));
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Ok(usage);
+    }
+    // Patch only the quota field. Preserve legacy and newer account metadata.
+    let mut latest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).map_err(|_| UNAVAILABLE)?)
+            .map_err(|_| INVALID)?;
+    if latest["id"].as_str() == Some(row.id.as_str())
+        && latest["email"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&email))
+        && latest["disabled"].as_bool() != Some(true)
+        && !latest["quota"]["last_updated"]
+            .as_i64()
+            .is_some_and(|t| t >= usage.observed_at)
+    {
+        latest["quota"] = serde_json::to_value(quota).map_err(|_| INVALID)?;
+        crate::utils::fs::write_atomic(
+            path,
+            &serde_json::to_vec_pretty(&latest).map_err(|_| INVALID)?,
+        )
+        .map_err(|_| UNAVAILABLE)?;
+        usage.account_id = Some(row.id.clone());
+    }
+    Ok(usage)
+}
+
+pub async fn usage() -> Result<Usage, String> {
+    static REQUEST: super::quota_refresh::SingleFlight<Usage> =
+        super::quota_refresh::SingleFlight::new();
+    REQUEST.run(query).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn anonymous_zero_is_known_and_amounts_are_not_fractions() {
+        let (email, u) = parse(br#"{"quota":{"gemini-5h":{"remaining_fraction":0,"reset_time":"2030-01-01T00:00:00Z"},"credits":{"remaining_amount":7}},"token":"secret"}"#, 1).unwrap();
+        assert!(email.is_none());
+        assert_eq!(
+            snapshot(&u).unwrap().quota_groups.unwrap()[0].buckets[0].remaining_fraction_known,
+            Some(true)
+        );
+        assert!(!serde_json::to_string(&u).unwrap().contains("secret"));
+        assert_eq!(u.rows[0].remaining_fraction, None);
+    }
+    #[test]
+    fn expired_disabled_and_unknown_are_not_fresh() {
+        let (_, u) = parse(br#"{"quota":{"gemini-5h":{"remaining_fraction":1,"reset_time":"2020-01-01T00:00:00Z"},"3p-weekly":{"remaining_fraction":1,"disabled":true}}}"#, 2000000000).unwrap();
+        assert!(snapshot(&u).is_none());
+        assert!(parse(br#"{"quota":{"x":{"remaining_fraction":2}}}"#, 1).is_err());
+        assert!(parse(
+            br#"{"auth_type":"api_key","quota":{"x":{"remaining_fraction":0.9}}}"#,
+            1
+        )
+        .is_err());
+        assert!(parse(b"unknown", 1).is_err());
+    }
+
+    #[tokio::test]
+    async fn cli_result_never_selects_an_account_or_overwrites_an_ambiguous_match() {
+        use serde_json::json;
+        use std::{fs, time::Duration};
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let path = root.join("accounts/B.json");
+        fs::create_dir(root.join("accounts")).unwrap();
+        let row = json!({"id":"B","email":"b@example.invalid","created_at":1,"last_used":1,"extra":"retained"});
+        let mut index =
+            json!({"version":"2.0","current_account_id":"A","accounts":[row.clone(),row.clone()]});
+        fs::write(&path, row.to_string()).unwrap();
+        fs::write(root.join("accounts.json"), index.to_string()).unwrap();
+        let fake = || async {
+            Ok(json!({"email":"B@example.invalid","quota":{"gemini-5h":{"remaining_fraction":0.5,"reset_time":"2099-01-01T00:00:00Z"}}}).to_string().into_bytes())
+        };
+        let timeout = Duration::from_secs(1);
+        assert!(query_at(root, fake(), timeout)
+            .await
+            .unwrap()
+            .account_id
+            .is_none());
+        assert_eq!(fs::read_to_string(&path).unwrap(), row.to_string());
+        index["accounts"] = json!([row.clone()]);
+        fs::write(root.join("accounts.json"), index.to_string()).unwrap();
+        let late = async {
+            fs::write(root.join("login-generation"), b"changed").unwrap();
+            fake().await
+        };
+        assert_eq!(
+            query_at(root, late, timeout).await.unwrap_err(),
+            "official_usage_stale"
+        );
+        assert!(
+            query_at(root, std::future::pending(), Duration::from_millis(5))
+                .await
+                .is_err()
+        );
+        assert!(
+            query_at(root, async { Ok(vec![b'x'; LIMIT as usize + 1]) }, timeout)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), row.to_string());
+        assert_eq!(
+            query_at(root, fake(), timeout)
+                .await
+                .unwrap()
+                .account_id
+                .as_deref(),
+            Some("B")
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("accounts.json")).unwrap(),
+            index.to_string()
+        );
+        let updated: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(updated["extra"], "retained");
+        assert_eq!(
+            updated["quota"]["quota_groups"][0]["buckets"][0]["remaining_fraction"],
+            0.5
+        );
+    }
+
+    #[test]
+    fn webview_cannot_obtain_original_secrets() {
+        let mut row = Account::new("A".into(), "a@example.invalid".into(), empty_token());
+        row.token.access_token = "fixture-sensitive".into();
+        row.token.refresh_token = "fixture-sensitive".into();
+        row.validation_url = Some("fixture-sensitive".into());
+        assert!(!serde_json::to_string(&public_record(row.clone()))
+            .unwrap()
+            .contains("fixture-sensitive"));
+        assert_eq!(row.token.refresh_token, "fixture-sensitive");
+    }
+}

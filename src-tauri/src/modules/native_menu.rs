@@ -67,13 +67,10 @@ define_class!(
                     let action = action.clone();
                     tauri::async_runtime::spawn(async move {
                         let result = match action {
-                            Action::Switch(id) => commands::switch_account(app.clone(), id.clone(), None).await.map(|()| {
-                                let _ = app.emit("tray://account-switched", id);
-                            }).map_err(|_| if zh { "切换失败，请在 App 中检查账号状态".into() } else { "Switch failed. Check this account in the app.".into() }),
-                            Action::Refresh => commands::refresh_all_quotas(app.clone()).await.map_err(|_| if zh { "刷新失败，请重试".to_string() } else { "Refresh failed. Retry.".into() }).and_then(|stats| {
-                                if stats.failed > 0 { Err(if zh { format!("{} 个账号刷新失败，已保留缓存", stats.failed) } else { format!("{} accounts could not refresh", stats.failed) }) }
-                                else { Ok(()) }
-                            }),
+                            Action::Switch(id) => commands::switch_account(id.clone(), None).await
+                                .map(|_| ()).map_err(|_| if zh { "请在官方客户端登录".into() } else { "Sign in with the official client.".into() }),
+                            Action::Refresh => commands::query_official_usage(app.clone()).await
+                                .map(|_| ()).map_err(|_| if zh { "无法查询当前 CLI".into() } else { "CLI usage unavailable.".into() }),
                             Action::Cancel(id) => modules::auto_switch::cancel_auto_switch(app.clone(), id).map(|_| ()).map_err(|_| if zh { "取消失败，请在 App 中检查换号状态".into() } else { "Cancellation failed. Check auto-switch in the app.".into() }),
                             _ => Ok(()),
                         };
@@ -652,7 +649,7 @@ fn show(app: tauri::AppHandle, config: AppConfig, snapshot: Option<DashboardSnap
         readonly_item(&menu, message, marker);
         standard_item(&menu, &app, if zh { "取消待切换操作" } else { "Cancel pending switch" }, Action::Cancel(status.pending_id.unwrap()), !busy, "", preferences.show_icons, zh, &mut targets, marker);
     }
-    standard_item(&menu, &app, if zh { "刷新全部额度" } else { "Refresh All Quotas" }, Action::Refresh, !busy, "r", preferences.show_icons, zh, &mut targets, marker);
+    standard_item(&menu, &app, if zh { "查询当前 CLI 额度" } else { "Check CLI Usage" }, Action::Refresh, !busy, "r", preferences.show_icons, zh, &mut targets, marker);
     standard_item(&menu, &app, if zh { "用量看板" } else { "Usage Dashboard" }, Action::Page("dashboard"), true, "", preferences.show_icons, zh, &mut targets, marker);
     standard_item(&menu, &app, if zh { "管理账号" } else { "Manage Accounts" }, Action::Page("accounts"), true, "", preferences.show_icons, zh, &mut targets, marker);
     menu.addItem(&NSMenuItem::separatorItem(marker));

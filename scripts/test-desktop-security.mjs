@@ -24,7 +24,7 @@ test('quick dashboard is limited to the commands needed for tray interactions', 
     'allow-cancel-auto-switch', 'allow-check-auto-switch-now', 'allow-get-auto-switch-config',
     'allow-get-auto-switch-status', 'allow-get-menu-bar-appearance', 'allow-get-menu-bar-snapshot',
     'allow-get-menu-bar-usage', 'allow-hide-menu-bar-dashboard', 'allow-load-config', 'allow-open-app-page',
-    'allow-open-project-page', 'allow-quit-app', 'allow-refresh-all-quotas', 'allow-set-window-theme',
+    'allow-open-project-page', 'allow-query-official-usage', 'allow-quit-app', 'allow-set-window-theme',
     'allow-switch-account',
   ]);
 });
@@ -43,4 +43,20 @@ test('the startup theme is compatible with a policy that restricts inline script
   assert.equal(scripts, "script-src 'self'");
   assert.ok(!/<script\s*>/i.test(read('index.html')));
   assert.match(read('index.html'), /<script src="\/boot-theme\.js"><\/script>/);
+});
+
+test('every sign-in surface delegates to the same pending-only handoff', () => {
+  const lib = read('src-tauri/src/lib.rs');
+  assert.doesNotMatch(lib, /(?:auto_switch|quota_refresh|account_sync)::start|commands::(?:.*oauth|import_|export_|sync_account|fetch_account_quota|refresh_all_quotas)/);
+  for (const file of ['commands/mod.rs', 'cli/mod.rs', 'cli/picker.rs']) {
+    const source = read('src-tauri/src/' + file);
+    assert.match(source, /official::begin_login/);
+    assert.doesNotMatch(source, /switch_sync|on_account_switch|ensure_fresh_token|fetch_quota_with_retry/);
+  }
+  for (const file of ['tray', 'native_menu']) {
+    const source = read('src-tauri/src/modules/' + file + '.rs');
+    assert.match(source, /commands::switch_account/);
+    assert.doesNotMatch(source, /tray:\/\/account-switched/);
+  }
+  assert.doesNotMatch(read('src-tauri/tauri.windows.bundle.conf.json'), /chrome-login/);
 });

@@ -2,7 +2,6 @@
 
 import {
   Activity,
-  Download,
   Calendar,
   Clock,
   LayoutGrid,
@@ -26,9 +25,8 @@ import { showToast } from "../components/common/ToastContainer";
 import { useAccountStore } from "../stores/useAccountStore";
 import { cn } from "../utils/cn";
 import { useTranslation } from "react-i18next";
-import { save } from "@tauri-apps/plugin-dialog";
-import { format } from "date-fns";
-import { saveAccountExport, fetchAccountQuota } from "../services/accountService";
+import { queryUsage, type OfficialUsage } from "../services/accountService";
+import { ChromeBinding, UsageDetails } from "../components/accounts/OfficialSession";
 import type { Account } from "../types/account";
 import { getAccountTier, type AccountTier } from "../utils/accountTier";
 
@@ -49,7 +47,6 @@ function Accounts() {
     deleteAccounts,
     switchAccount,
     loading,
-    refreshQuota,
     reorderAccounts,
     updateAccountLabel,
   } = useAccountStore();
@@ -83,7 +80,6 @@ function Accounts() {
   const [accountToEditLabel, setAccountToEditLabel] = useState<Account | null>(null);
   const [labelDraft, setLabelDraft] = useState('');
   const [isSavingLabel, setIsSavingLabel] = useState(false);
-  const [refreshingIds, setRefreshingIds] = useState<Set<string>>(new Set());
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [isCycleModalOpen, setIsCycleModalOpen] = useState(false);
@@ -258,9 +254,6 @@ function Accounts() {
     setSelectedIds(newSet);
   };
 
-  const handleAddAccount = async (email: string, refreshToken: string) => {
-    await addAccount(email, refreshToken);
-  };
 
   const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(
     null,
@@ -271,47 +264,17 @@ function Accounts() {
 
     setSwitchingAccountId(accountId);
     try {
-      await switchAccount(accountId, 'app');
-      showToast(t("common.success"), "success");
+      const outcome = await switchAccount(accountId, 'app');
+      const target = accounts.find(a => a.id === accountId);
+      showToast(t(outcome === 'chrome_login' ? 'accounts.chrome_pending' : 'accounts.client_pending',
+        { email: target?.email }), 'info', 8000);
     } catch (error) {
-      console.error("[Accounts] Switch failed:", error);
-      showToast(`${t("common.error")}: ${error}`, "error");
+      showToast(t(String(error).startsWith('chrome_') ? 'accounts.chrome_failed' : 'accounts.login_failed'), 'error');
     } finally {
-      // Add a small delay for smoother UX
-      setTimeout(() => {
-        setSwitchingAccountId(null);
-      }, 500);
+      setSwitchingAccountId(null);
     }
   };
 
-  const handleExport = async (ids: string[]) => {
-    try {
-      const path = await save({ defaultPath: `antigravity-accounts-${format(new Date(), 'yyyy-MM-dd_HH-mm-ss')}.json`, filters: [{ name: 'JSON', extensions: ['json'] }], title: t('accounts.export_account') });
-      if (!path) return;
-      const count = await saveAccountExport(ids, path);
-      showToast(t('accounts.export_success', { count }), 'success');
-    } catch (error) { showToast(t('accounts.export_failed', { error: String(error) }), 'error'); }
-  };
-
-  const handleRefresh = async (accountId: string) => {
-    setRefreshingIds((prev) => {
-      const next = new Set(prev);
-      next.add(accountId);
-      return next;
-    });
-    try {
-      await refreshQuota(accountId);
-      showToast(t("common.success"), "success");
-    } catch (error) {
-      showToast(`${t("common.error")}: ${error}`, "error");
-    } finally {
-      setRefreshingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(accountId);
-        return next;
-      });
-    }
-  };
 
   const handleBatchDelete = () => {
     if (selectedIds.size === 0) return;
@@ -386,76 +349,17 @@ function Accounts() {
   };
 
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isRefreshConfirmOpen, setIsRefreshConfirmOpen] = useState(false);
-
-  const handleRefreshClick = () => {
-    setIsRefreshConfirmOpen(true);
-  };
-
-  const executeRefresh = async () => {
-    setIsRefreshConfirmOpen(false);
+  const [usage, setUsage] = useState<OfficialUsage | null>(null);
+  const handleRefreshClick = async () => {
+    if (isRefreshing) return;
     setIsRefreshing(true);
     try {
-      const isBatch = selectedIds.size > 0;
-      let successCount = 0;
-      let failedCount = 0;
-      const details: string[] = [];
-
-      if (isBatch) {
-        // 批量刷新选中
-        const ids = Array.from(selectedIds);
-        setRefreshingIds(new Set(ids));
-
-        // 直接调用服务层逐个刷新，整批完成后一次性同步账号列表；
-        // 避免每个账号完成都触发一次全量 fetchAccounts。
-        const results = await Promise.allSettled(
-          ids.map((id) => fetchAccountQuota(id)),
-        );
-        await fetchAccounts();
-
-        results.forEach((result, index) => {
-          const id = ids[index];
-          const email = accounts.find((a) => a.id === id)?.email || id;
-          if (result.status === "fulfilled") {
-            successCount++;
-          } else {
-            failedCount++;
-            details.push(`${email}: ${result.reason}`);
-          }
-        });
-      } else {
-        // 刷新所有
-        setRefreshingIds(new Set(accounts.map((a) => a.id)));
-        const stats = await useAccountStore.getState().refreshAllQuotas();
-        if (stats) {
-          successCount = stats.success;
-          failedCount = stats.failed;
-          details.push(...stats.details);
-        }
-      }
-
-      if (failedCount === 0) {
-        showToast(
-          t("accounts.refresh_selected", { count: successCount }),
-          "success",
-        );
-      } else {
-        showToast(
-          `${t("common.success")}: ${successCount}, ${t("common.error")}: ${failedCount}`,
-          "warning",
-        );
-        // You might want to show details in a different way, but for toast, keep it simple or use a "view details" action if supported.
-        // For now, simpler toast is better than a huge alert.
-        if (details.length > 0) {
-          console.warn("Refresh failures:", details);
-        }
-      }
-    } catch (error) {
-      showToast(`${t("common.error")}: ${error}`, "error");
-    } finally {
-      setIsRefreshing(false);
-      setRefreshingIds(new Set());
-    }
+      const result = await queryUsage();
+      setUsage(result);
+      if (result.account_id) await fetchAccounts();
+    } catch {
+      showToast(t('accounts.usage_failed'), 'error');
+    } finally { setIsRefreshing(false); }
   };
 
   return (
@@ -680,7 +584,7 @@ function Accounts() {
 
         {/* 操作按钮组 */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <AddAccountDialog onAdd={handleAddAccount} showText={false} />
+          <AddAccountDialog onAdd={addAccount} showText={false} />
 
           <button
             className="px-2.5 py-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200/50 dark:border-indigo-800/50 text-xs font-medium rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0"
@@ -717,34 +621,16 @@ function Accounts() {
             className={`px-2.5 py-2 bg-blue-500 text-white text-xs font-medium rounded-lg hover:bg-blue-600 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 ${isRefreshing ? "opacity-70 cursor-not-allowed" : ""}`}
             onClick={handleRefreshClick}
             disabled={isRefreshing}
-            title={
-              selectedIds.size > 0
-                ? t("accounts.refresh_selected", { count: selectedIds.size })
-                : t("accounts.refresh_all")
-            }
+            title={t('accounts.usage')} aria-label={t('accounts.usage')}
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`}
             />
             <span className="hidden xl:inline">
-              {isRefreshing
-                ? t("common.loading")
-                : selectedIds.size > 0
-                  ? t("accounts.refresh_selected", { count: selectedIds.size })
-                  : t("accounts.refresh_all")}
+              {isRefreshing ? t('common.loading') : t('accounts.usage')}
             </span>
           </button>
 
-          {selectedIds.size > 0 && (
-            <button
-              className="px-2.5 py-2 bg-emerald-500 text-white text-xs font-medium rounded-lg hover:bg-emerald-600 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
-              onClick={() => handleExport([...selectedIds])}
-              aria-label={t('accounts.export_selected', { count: selectedIds.size })}
-              title={t('accounts.export_selected', { count: selectedIds.size })}
-            >
-              <Download className="w-3.5 h-3.5" />
-            </button>
-          )}
 
         </div>
       </div>
@@ -757,16 +643,13 @@ function Accounts() {
               <AccountTable
                 accounts={paginatedAccounts}
                 selectedIds={selectedIds}
-                refreshingIds={refreshingIds}
                 onToggleSelect={handleToggleSelect}
                 onToggleAll={handleToggleAll}
                 currentAccountId={currentAccount?.id || null}
                 switchingAccountId={switchingAccountId}
                 onSwitch={handleSwitch}
-                onRefresh={handleRefresh}
                 onEditLabel={handleEditLabel}
                 onDelete={handleDelete}
-                onExport={id => handleExport([id])}
                 onViewCycleHistory={id => {
                   setCycleModalAccountId(id);
                   setIsCycleModalOpen(true);
@@ -782,15 +665,12 @@ function Accounts() {
             <AccountGrid
               accounts={paginatedAccounts}
               selectedIds={selectedIds}
-              refreshingIds={refreshingIds}
               onToggleSelect={handleToggleSelect}
               currentAccountId={currentAccount?.id || null}
               switchingAccountId={switchingAccountId}
               onSwitch={handleSwitch}
-              onRefresh={handleRefresh}
               onEditLabel={handleEditLabel}
               onDelete={handleDelete}
-              onExport={id => handleExport([id])}
               onViewCycleHistory={id => {
                 setCycleModalAccountId(id);
                 setIsCycleModalOpen(true);
@@ -845,26 +725,7 @@ function Accounts() {
         onCancel={() => setAccountToDelete(null)}
       />
 
-      <ModalDialog
-        isOpen={isRefreshConfirmOpen}
-        title={
-          selectedIds.size > 0
-            ? t("accounts.dialog.batch_refresh_title")
-            : t("accounts.dialog.refresh_title")
-        }
-        message={
-          selectedIds.size > 0
-            ? t("accounts.dialog.batch_refresh_msg", {
-              count: selectedIds.size,
-            })
-            : t("accounts.dialog.refresh_msg")
-        }
-        type="confirm"
-        confirmText={t("common.refresh")}
-        isDestructive={false}
-        onConfirm={executeRefresh}
-        onCancel={() => setIsRefreshConfirmOpen(false)}
-      />
+      {usage && <UsageDetails usage={usage} onClose={() => setUsage(null)} />}
 
       <ModalDialog
         isOpen={accountToEditLabel !== null}
@@ -896,6 +757,9 @@ function Accounts() {
           <div className="text-right text-xs text-gray-400 dark:text-gray-500">
             {Array.from(labelDraft).length}/15
           </div>
+          {navigator.userAgent.includes('Windows') && accountToEditLabel && (
+            <ChromeBinding key={accountToEditLabel.id} accountId={accountToEditLabel.id} />
+          )}
         </div>
       </ModalDialog>
 

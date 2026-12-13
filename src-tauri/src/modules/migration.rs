@@ -1,5 +1,7 @@
-use crate::models::{Account, TokenData};
-use crate::modules::{account, db};
+use crate::models::Account;
+#[cfg(test)]
+use crate::models::TokenData;
+use crate::modules::db;
 use crate::utils::protobuf;
 use base64::{engine::general_purpose, Engine as _};
 use serde_json::Value;
@@ -50,42 +52,6 @@ pub(crate) fn get_current_identity(target_ide: Option<&str>) -> Result<CurrentId
         );
     }
     get_oauth_state_from_db(target_ide).map(CurrentIdentity::Credentials)
-}
-
-/// Import account from custom database path
-pub async fn import_from_custom_db_path(path_str: String) -> Result<Account, String> {
-    use crate::modules::oauth;
-
-    let path = PathBuf::from(path_str);
-    if !path.exists() {
-        return Err(format!("File does not exist: {:?}", path));
-    }
-
-    let oauth_state = extract_oauth_state_from_file(&path)?;
-    let refresh_token = oauth_state.refresh_token.clone();
-
-    // 3. Use Refresh Token to get latest Access Token and user info
-    crate::modules::logger::log_info("Getting user info using Refresh Token...");
-    let token_resp = oauth::refresh_access_token(&refresh_token, None).await?;
-    let user_info = oauth::get_user_info(&token_resp.access_token).await?;
-
-    let email = user_info.email;
-
-    crate::modules::logger::log_info(&format!("Successfully retrieved account info: {}", email));
-
-    let token_data = TokenData::new(
-        token_resp.access_token,
-        refresh_token,
-        token_resp.expires_in,
-        Some(email.clone()),
-        oauth_state.project_id,
-        None, // session_id will be generated in token_manager
-        oauth_state.is_gcp_tos,
-        token_resp.id_token,
-    )
-    .with_oauth_client_key(token_resp.oauth_client_key);
-    // 4. Add or update account
-    account::upsert_account(email.clone(), user_info.name, token_data)
 }
 
 #[derive(serde::Serialize)]
@@ -185,59 +151,6 @@ where F: FnMut(ImportedOAuthState) -> Fut, Fut: std::future::Future<Output = Res
         report.sources.push(LocalImportSource { source, status: status.into() });
     }
     report
-}
-
-async fn validate_local_state(state: ImportedOAuthState) -> Result<Account, String> {
-    let response = crate::modules::oauth::refresh_access_token(&state.refresh_token, None).await?;
-    let user = crate::modules::oauth::get_user_info(&response.access_token).await?;
-    if user.email.trim().is_empty() { return Err("Account identity unavailable.".into()); }
-    let token = TokenData::new(response.access_token, state.refresh_token, response.expires_in,
-        Some(user.email.clone()), state.project_id, None, state.is_gcp_tos, response.id_token)
-        .with_oauth_client_key(response.oauth_client_key);
-    account::upsert_account(user.email, user.name, token)
-}
-
-/// Each client is discovered independently; one failed source cannot hide another.
-pub async fn import_local_accounts_report(target: Option<&str>) -> Result<LocalImportReport, String> {
-    let target = target.map(str::to_owned);
-    let sources = tokio::task::spawn_blocking(move || discover_local_sources(target.as_deref()))
-        .await.map_err(|_| "Local account discovery failed.".to_string())?;
-    Ok(import_discovered_sources(sources, validate_local_state).await)
-}
-
-pub async fn import_all_local_accounts(target: Option<&str>) -> Result<Vec<Account>, String> {
-    let report = import_local_accounts_report(target).await?;
-    if report.accounts.is_empty() { return Err("No account imported. Check client login state, database location and system proxy; expired credentials require signing in again.".into()); }
-    Ok(report.accounts)
-}
-
-/// Import only the state observed by synchronization, never the first account
-/// returned by a separate all-sources scan.
-pub(crate) async fn import_observed_oauth_state(
-    state: ImportedOAuthState,
-) -> Result<Account, String> {
-    use crate::modules::oauth;
-    let identity = CurrentIdentity::Credentials(state.clone());
-    if let Some(account) = account::list_accounts()?
-        .into_iter()
-        .find(|account| identity.matches(account))
-    {
-        return Ok(account);
-    }
-    let response = oauth::refresh_access_token(&state.refresh_token, None).await?;
-    let user = oauth::get_user_info(&response.access_token).await?;
-    let token = TokenData::new(
-        response.access_token,
-        state.refresh_token,
-        response.expires_in,
-        Some(user.email.clone()),
-        state.project_id,
-        None,
-        state.is_gcp_tos,
-        response.id_token,
-    )
-    .with_oauth_client_key(response.oauth_client_key);
-    account::upsert_account(user.email, user.name, token)
 }
 
 fn extract_enterprise_project_id_from_conn(

@@ -21,9 +21,25 @@ To use the name without a path, add the chosen folder to your user PATH through 
 
 The console executable has the Windows console subsystem, so PowerShell waits for it and receives its exit code. The separate desktop executable retains the GUI subsystem and opens without an extra console. Prefer the console executable for terminal scripts.
 
+## Integrated Chrome sign-in
+
+The desktop binary contains the selector and login flow. It needs no Switch companion.
+Open **Accounts → Edit Remark → Chrome profile** to choose a profile. A single matching
+primary email in Chrome’s standard Local State selects that profile automatically.
+A manual choice saves immediately in the Switch data folder. A missing or conflicting
+link stops sign-in. Select automatic matching to clear a manual choice.
+
+With a matched profile, Switch starts the installed official agy CLI in a temporary
+console. It opens only an accounts.google.com OAuth URL in that profile. Confirm the
+email on Google’s page. If a code is issued, enter it in that console for agy. On a
+successful CLI exit, Switch opens the App for verification. A prior session may still
+be active. Without a match, use the sign-in controls in the official App.
+Closing the console cancels the interactive flow without recording a new selection.
+
+
 ## Desktop parity
 
-The main app provides the same accounts, usage, smart-switch strategy/order, update notices and preferences as Mac. The tray dashboard uses the same three sections and settings, rendered as an opaque compact WebView with the system UI font. Switch controls have hover/focus feedback; saved/disabled labels use the same dimensions and distinct status colors. A saved selection is labelled Saved and can be reapplied; it is not proof of live login. Account identity labels do not open a redundant second window.
+The main app provides the same accounts, usage, account ordering, update notices and preferences as Mac. The tray dashboard uses the same three sections and settings, rendered as an opaque compact WebView with the system UI font. Switch controls have hover/focus feedback; saved/disabled labels use the same dimensions and distinct status colors. A saved selection is labelled Saved and can be reapplied; it is not proof of live login. Account identity labels do not open a redundant second window.
 
 The panel is prepared while hidden, reused across opens and clamped to the monitor work area. Escape and focus loss dismiss it. Missing tray support preserves access to the main window. Native Mac menu materials are specific to AppKit; no transparent glass overlay is used on Windows.
 
@@ -37,11 +53,8 @@ WebView2 is required for the desktop app. Tauri’s NSIS installer handles the c
 
 `dirs` resolves Windows Known Folders. The default account store is `.antigravity_tools` under the user profile; `ABV_DATA_DIR` overrides the Tools data store. Changing `HOME` or `APPDATA` does not generally change Windows Known Folders. Native Antigravity/agy credentials use their own platform locations.
 
-Manual switching may close/reopen Antigravity, changes its credential store and synchronizes an initialized native agy session. An external task may retain the previous credential. Verify the active account in the client after switching, especially if a partial update is reported. The CLI’s default APP target requires a discoverable Antigravity installation. No file-only target is offered.
-
-On Windows, switching first requests a normal close of Antigravity's visible windows so the client can save its state. If it is still running after most of the close timeout (for example, it runs in the background or tray, has no visible window, or is waiting on a confirmation), the remaining processes are force-closed, as on macOS and Linux. If they still do not exit, switching stops before changing credentials. Save your work before switching.
-
-During an App account switch, Switch also checks the default App state file at `%USERPROFILE%\.gemini\antigravity\antigravity_state.pbtxt`. A nonempty file of at most 16 MiB containing only zero bytes is preserved beside the original as `antigravity_state.pbtxt.corrupt-<id>` and the original name is removed, so Antigravity can recreate it on its next launch. Recovery runs only after the client is closed and blocks the switch if an Antigravity client, `agy.exe`, or `language_server.exe` is still running or the backup cannot be made. Other corruption patterns and custom state locations are not repaired. A direct Antigravity launch without an App account switch does not run this check.
+Opening the official client never requests process termination, edits credentials or repairs App state.
+The [account guide](account-scopes.md) describes local cache updates and legacy data.
 
 ## Build
 

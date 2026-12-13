@@ -1,7 +1,7 @@
 use crate::models::quota::{quota_pool, observed_quota_percentage, QuotaPool};
 use super::output::percentage_text;
 use super::output::{AccountView, QuotaView, Snapshot};
-use super::{CliError, HeadlessIntegration};
+use super::CliError;
 use std::io::{self, Write};
 use crossterm::{event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers}, terminal, execute, cursor};
 use std::path::Path;
@@ -1329,10 +1329,10 @@ pub fn run_interactive_dashboard(root: &Path) -> Result<(), CliError> {
                 vec![
                     "1. 账号与配额    切换账号、查看各模型配额明细、修改备注与启停管理",
                     "2. 用量统计      本地 Token 消耗、预期费用与模型排行",
-                    "3. 刷新配额      联网同步 Google API 最新额度",
-                    "4. 添加账号      通过 Google OAuth 授权绑定新账号",
+                    "3. 刷新配额      仅查询当前官方 CLI 额度",
+                    "4. 添加账号      保存本地邮箱，不保存凭据",
                     "5. 环境状态      关联应用与本地存储状态",
-                    "6. 策略与排序    智能切换设置、候选顺序与账号排序",
+                    "6. 策略与排序    登录方式与账号排序",
                     "7. 检查更新      查询最新稳定版",
                     "8. 实验功能      Antigravity App 界面汉化",
                     "0. 退出控制台    退出当前工具",
@@ -1343,10 +1343,10 @@ pub fn run_interactive_dashboard(root: &Path) -> Result<(), CliError> {
                 vec![
                     "1. Accounts & Quotas   Switch account, inspect model quotas, edit labels & manage",
                     "2. Statistics          Local token usage, estimated cost & model rankings",
-                    "3. Refresh             Fetch live quotas from Google API",
-                    "4. Add Account         Authorize new Google account via OAuth",
+                    "3. Refresh             Check current official CLI usage",
+                    "4. Add Account         Save a local email without credentials",
                     "5. Status              Inspect linked applications and storage",
-                    "6. Settings & Order    Smart switching, candidates and account order",
+                    "6. Settings & Order    Official sign-in and account order",
                     "7. Check for Updates   Query the latest stable release",
                     "8. Experimental Features   Antigravity App Chinese interface",
                     "0. Exit                Quit agy-switch",
@@ -1559,66 +1559,14 @@ fn show_accounts_and_quotas_hub(root: &Path, lang: Lang) {
                 };
                 println!("{}", target_header);
 
-                let wait_msg = match lang {
-                    Lang::Zh => format!("\n正在切换至 \x1b[1;32m{}\x1b[0m 并同步 App 与 agy 会话...", target_acc.email),
-                    Lang::En => format!("\nSwitching to \x1b[1;32m{}\x1b[0m and synchronizing App and agy...", target_acc.email),
+                let message = match (lang, crate::modules::official::begin_login(&target_acc.id, Some("app"))) {
+                    (Lang::Zh, Ok(_)) => "请在官方界面核对账号并完成登录，尚未确认切换。",
+                    (Lang::En, Ok(_)) => "Confirm the account in the official client. Sign-in is pending.",
+                    (Lang::Zh, Err(_)) => "无法发起登录，请检查官方客户端和 Chrome 配置。",
+                    (Lang::En, Err(_)) => "Cannot start sign-in. Check the official client and Chrome profile.",
                 };
-                println!("{}", wait_msg);
-
-                let runtime = match tokio::runtime::Runtime::new() {
-                    Ok(rt) => rt,
-                    Err(e) => {
-                        let _ = e;
-                        let err_msg = match lang {
-                            Lang::Zh => format!("\x1b[31m启动异步运行时失败: {}\x1b[0m", e),
-                            Lang::En => format!("\x1b[31mFailed to start async runtime: {}\x1b[0m", e),
-                        };
-                        println!("{}", err_msg);
-                        wait_for_key(lang);
-                        continue;
-                    }
-                };
-
-                let target_ide = Some("app");
-
-                let result = super::check_cli_switch_target(target_ide).and_then(|()| {
-                    runtime.block_on(crate::modules::account::switch_account(
-                        &target_acc.id, target_ide, &HeadlessIntegration,
-                    ))
-                });
-                match result {
-                    Ok(_) => {
-                        let succ_msg = match lang {
-                            Lang::Zh => format!(
-                                "\x1b[1;32m✓ 账号切换成功: {}\x1b[0m (全域智能同步)\n提示: 已打开的桌面客户端已自动刷新；若使用已打开的 VS Code 请在命令面板执行 Reload Window。\n",
-                                target_acc.email
-                            ),
-                            Lang::En => format!(
-                                "\x1b[1;32m✓ Successfully switched to: {}\x1b[0m (Global smart sync)\nHint: Active clients were refreshed. In open VS Code windows, run 'Reload Window'.\n",
-                                target_acc.email
-                            ),
-                        };
-                        println!("{}", succ_msg);
-                        wait_for_key(lang);
-                        if let Ok(reloaded) = Snapshot::read(root) {
-                            snapshot = reloaded;
-                        }
-                    }
-                    Err(err) => {
-                        let err = if err == "cli_app_installation_required" {
-                            match lang {
-                                Lang::Zh => "未找到 Antigravity App。请安装 App 或在设置中指定程序路径；Linux 也支持已初始化的原生 agy 会话。".to_string(),
-                                Lang::En => super::switch_error(&err).message.to_string(),
-                            }
-                        } else { err };
-                        let fail_msg = match lang {
-                            Lang::Zh => format!("\x1b[31m账号切换失败: {}\x1b[0m", err),
-                            Lang::En => format!("\x1b[31mAccount switch failed: {}\x1b[0m", err),
-                        };
-                        println!("{}", fail_msg);
-                        wait_for_key(lang);
-                    }
-                }
+                println!("{}", message);
+                wait_for_key(lang);
             }
             HubAction::ViewDetails(idx) => {
                 show_single_account_quota(&snapshot.accounts[idx], lang);
@@ -2081,508 +2029,28 @@ fn show_token_statistics(lang: Lang) {
     }
 }
 
-fn show_refresh_quotas(root: &Path, lang: Lang) {
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(rt) => rt,
-        Err(e) => {
-            let _ = e;
-            println!("{}", match lang { Lang::Zh => "无法启动登录服务", Lang::En => "Could not start the sign-in service" });
-            wait_for_key(lang);
-            return;
-        }
-    };
-
-    loop {
-        let snapshot = Snapshot::read(root).unwrap_or(Snapshot {
-            accounts: vec![],
-            current_target: None,
-        });
-
-        print!("\x1b[2J\x1b[H");
-        if snapshot.accounts.is_empty() {
-            let msg = match lang {
-                Lang::Zh => "\n\x1b[33m暂无已保存账号。\x1b[0m",
-                Lang::En => "\n\x1b[33mNo saved accounts.\x1b[0m",
-            };
-            println!("{}", msg);
-            wait_for_key(lang);
-            return;
-        }
-
-        let header = match lang {
-            Lang::Zh => "配额刷新中心",
-            Lang::En => "Quota Refresh Hub",
-        };
-        println!("\x1b[1m{}\x1b[0m\n", header);
-
-        let (title, items) = match lang {
-            Lang::Zh => (
-                "选择刷新方式:",
-                vec![
-                    "1. 刷新当前选择账号配额",
-                    "2. 批量刷新全部账号 (并发执行)",
-                    "3. 选择指定账号刷新",
-                    "0. 返回主菜单",
-                ],
-            ),
-            Lang::En => (
-                "Select Refresh Mode:",
-                vec![
-                    "1. Refresh selected account quota",
-                    "2. Batch refresh all accounts (concurrent)",
-                    "3. Select specific account to refresh",
-                    "0. Back to main menu",
-                ],
-            ),
-        };
-
-        let choice = select_menu_interactive(title, &items, 0, lang);
-
-        match choice {
-            Some(0) => {
-            print!("\x1b[2J\x1b[H");
-            let sub_title = match lang {
-                Lang::Zh => "刷新当前选择账号配额",
-                Lang::En => "Refresh Selected Account Quota",
-            };
-            println!("\x1b[1m{}\x1b[0m\n", sub_title);
-
-            let curr = match snapshot.current() {
-                Ok(c) => c,
-                Err(_) => {
-                    let msg = match lang {
-                        Lang::Zh => "\x1b[33m当前尚未选择账号，请使用 [3] 指定账号刷新。\x1b[0m",
-                        Lang::En => "\x1b[33mNo account selected. Use [3] to select an account.\x1b[0m",
-                    };
-                    println!("{}", msg);
-                    wait_for_key(lang);
-                    continue;
-                }
-            };
-            let wait_msg = match lang {
-                Lang::Zh => format!("\x1b[2m正在请求 Google API 刷新账号 ({}) 配额...\x1b[0m\n", curr.email),
-                Lang::En => format!("\x1b[2mRefreshing quota for ({}) via Google API...\x1b[0m\n", curr.email),
-            };
-            println!("{}", wait_msg);
-            match runtime.block_on(async {
-                let mut account = crate::modules::account::load_account(&curr.id)?;
-                let quota = crate::modules::account::fetch_quota_with_retry(&mut account)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                crate::modules::account::update_account_quota(&curr.id, quota.clone())?;
-                Ok::<crate::models::QuotaData, String>(quota)
-            }) {
-                Ok(quota) => {
-                    let succ_msg = match lang {
-                        Lang::Zh => "\x1b[1;32m✓ 配额刷新成功！最新数据:\x1b[0m",
-                        Lang::En => "\x1b[1;32m✓ Quota refreshed successfully! Latest:\x1b[0m",
-                    };
-                    println!("{}", succ_msg);
-
-                    let q_headers = match lang {
-                        Lang::Zh => vec!["模型 / 分组", "剩余比例", "重置倒计时"],
-                        Lang::En => vec!["Model / Group", "Remaining", "Resets In"],
-                    };
-                    let mut q_table = Table::new(q_headers);
-                    q_table.set_align_right(1, true);
-
-                    if let Some(groups) = &quota.quota_groups {
-                        for g in groups {
-                            if let Some(b) = g.buckets.first() {
-                                let pct = observed_quota_percentage(b.remaining_fraction, b.remaining_fraction_known);
-                                let cd = format_countdown(&b.reset_time, lang);
-                                q_table.add_row(vec![
-                                    g.display_name.clone(),
-                                    percentage_text(pct),
-                                    if cd.is_empty() { "-".into() } else { cd },
-                                ]);
-                            }
-                        }
-                    } else {
-                        for m in &quota.models {
-                            let cd = format_countdown(&m.reset_time, lang);
-                            q_table.add_row(vec![
-                                m.name.clone(),
-                                percentage_text(observed_quota_percentage(m.percentage as f64 / 100.0, m.percentage_known)),
-                                if cd.is_empty() { "-".into() } else { cd },
-                            ]);
-                        }
-                    }
-                    print!("{}", q_table.render());
-                }
-                Err(e) => {
-                    let _ = e;
-                    let fail_msg = match lang {
-                        Lang::Zh => format!("\x1b[31m刷新失败: {}\x1b[0m", e),
-                        Lang::En => format!("\x1b[31mRefresh failed: {}\x1b[0m", e),
-                    };
-                    println!("{}", fail_msg);
-                }
-            }
-            wait_for_key(lang);
-        }
-        Some(1) => {
-            print!("\x1b[2J\x1b[H");
-            let sub_title = match lang {
-                Lang::Zh => "批量刷新全部账号配额",
-                Lang::En => "Batch Refresh All Accounts Quota",
-            };
-            println!("\x1b[1m{}\x1b[0m\n", sub_title);
-
-            let wait_msg = match lang {
-                Lang::Zh => format!("\x1b[2m正在并发批量刷新所有 {} 个账号配额...\x1b[0m\n", snapshot.accounts.len()),
-                Lang::En => format!("\x1b[2mBatch refreshing all {} accounts concurrently...\x1b[0m\n", snapshot.accounts.len()),
-            };
-            println!("{}", wait_msg);
-            match runtime.block_on(crate::modules::account::refresh_all_quotas_logic()) {
-                Ok(stats) => {
-                    let result_msg = match lang {
-                        Lang::Zh => format!(
-                            "\x1b[1;32m✓ 批量刷新完成: 成功 {} 个, 失败 {} 个 (总计: {})\x1b[0m",
-                            stats.success, stats.failed, stats.total
-                        ),
-                        Lang::En => format!(
-                            "\x1b[1;32m✓ Batch refresh complete: {} succeeded, {} failed (total: {})\x1b[0m",
-                            stats.success, stats.failed, stats.total
-                        ),
-                    };
-                    println!("{}", result_msg);
-                    for detail in stats.details {
-                        println!("  {}", detail);
-                    }
-                }
-                Err(e) => {
-                    let _ = e;
-                    let fail_msg = match lang {
-                        Lang::Zh => format!("\x1b[31m批量刷新失败: {}\x1b[0m", e),
-                        Lang::En => format!("\x1b[31mBatch refresh failed: {}\x1b[0m", e),
-                    };
-                    println!("{}", fail_msg);
-                }
-            }
-            wait_for_key(lang);
-        }
-        Some(2) => {
-            print!("\x1b[2J\x1b[H");
-            let sub_title = match lang {
-                Lang::Zh => "选择指定账号刷新配额",
-                Lang::En => "Select Account to Refresh Quota",
-            };
-            println!("\x1b[1m{}\x1b[0m\n", sub_title);
-
-            let selected = match select_account_interactive(&snapshot.accounts, lang) {
-                Some(acc) => acc,
-                None => continue,
-            };
-            print!("\x1b[2J\x1b[H");
-            println!("\x1b[1m{}\x1b[0m\n", sub_title);
-            let wait_msg = match lang {
-                Lang::Zh => format!("\x1b[2m正在刷新账号 ({}) 配额...\x1b[0m\n", selected.email),
-                Lang::En => format!("\x1b[2mRefreshing quota for ({}) ...\x1b[0m\n", selected.email),
-            };
-            println!("{}", wait_msg);
-            match runtime.block_on(async {
-                let mut account = crate::modules::account::load_account(&selected.id)?;
-                let quota = crate::modules::account::fetch_quota_with_retry(&mut account)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                crate::modules::account::update_account_quota(&selected.id, quota.clone())?;
-                Ok::<crate::models::QuotaData, String>(quota)
-            }) {
-                Ok(quota) => {
-                    let succ_msg = match lang {
-                        Lang::Zh => "\x1b[1;32m✓ 配额刷新成功！\x1b[0m",
-                        Lang::En => "\x1b[1;32m✓ Quota refreshed successfully!\x1b[0m",
-                    };
-                    println!("{}", succ_msg);
-
-                    let q_headers = match lang {
-                        Lang::Zh => vec!["模型 / 分组", "剩余比例", "重置倒计时"],
-                        Lang::En => vec!["Model / Group", "Remaining", "Resets In"],
-                    };
-                    let mut q_table = Table::new(q_headers);
-                    q_table.set_align_right(1, true);
-
-                    if let Some(groups) = &quota.quota_groups {
-                        for g in groups {
-                            if let Some(b) = g.buckets.first() {
-                                let pct = observed_quota_percentage(b.remaining_fraction, b.remaining_fraction_known);
-                                let cd = format_countdown(&b.reset_time, lang);
-                                q_table.add_row(vec![
-                                    g.display_name.clone(),
-                                    percentage_text(pct),
-                                    if cd.is_empty() { "-".into() } else { cd },
-                                ]);
-                            }
-                        }
-                    } else {
-                        for m in &quota.models {
-                            let cd = format_countdown(&m.reset_time, lang);
-                            q_table.add_row(vec![
-                                m.name.clone(),
-                                percentage_text(observed_quota_percentage(m.percentage as f64 / 100.0, m.percentage_known)),
-                                if cd.is_empty() { "-".into() } else { cd },
-                            ]);
-                        }
-                    }
-                    print!("{}", q_table.render());
-                }
-                Err(e) => {
-                    let _ = e;
-                    let fail_msg = match lang {
-                        Lang::Zh => format!("\x1b[31m刷新失败: {}\x1b[0m", e),
-                        Lang::En => format!("\x1b[31mRefresh failed: {}\x1b[0m", e),
-                    };
-                    println!("{}", fail_msg);
-                }
-            }
-            wait_for_key(lang);
-        }
-        Some(3) | None => break,
-        _ => break,
+fn show_refresh_quotas(_root: &Path, lang: Lang) {
+    let result = tokio::runtime::Runtime::new().ok()
+        .and_then(|rt| rt.block_on(crate::modules::official::usage()).ok());
+    match result {
+        Some(usage) => println!("{}", usage.summary()),
+        None => println!("{}", match lang { Lang::Zh => "当前官方 CLI 额度不可用", Lang::En => "Current CLI usage unavailable" }),
     }
-}
+    wait_for_key(lang);
 }
 
 fn show_add_account(_root: &Path, lang: Lang) {
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(rt) => rt,
-        Err(e) => {
-            println!("\x1b[31mRuntime error: {}\x1b[0m", e);
-            wait_for_key(lang);
-            return;
-        }
-    };
-
-    loop {
-        print!("\x1b[2J\x1b[H");
-        let header = match lang {
-            Lang::Zh => "添加 Google 账号",
-            Lang::En => "Add Google Account",
-        };
-        println!("\x1b[1m{}\x1b[0m\n", header);
-
-        let (title, items) = match lang {
-            Lang::Zh => (
-                "选择添加方式:",
-                vec![
-                    "1. 浏览器一键授权 (Google OAuth 自动登录)",
-                    "2. 手动输入刷新凭据",
-                    "0. 返回主菜单",
-                ],
-            ),
-            Lang::En => (
-                "Select Method:",
-                vec![
-                    "1. Browser authorization (Google OAuth auto-login)",
-                    "2. Manually enter Refresh Token",
-                    "0. Back to main menu",
-                ],
-            ),
-        };
-
-        let choice = select_menu_interactive(title, &items, 0, lang);
-
-        match choice {
-            Some(0) => {
-            print!("\x1b[2J\x1b[H");
-            let sub_title = match lang {
-                Lang::Zh => "浏览器一键授权: Google OAuth",
-                Lang::En => "Browser Authorization: Google OAuth",
-            };
-            println!("\x1b[1m{}\x1b[0m\n", sub_title);
-
-            let wait_msg = match lang {
-                Lang::Zh => "\x1b[2m正在准备 Google OAuth 登录服务...\x1b[0m\n",
-                Lang::En => "\x1b[2mPreparing Google OAuth login service...\x1b[0m\n",
-            };
-            println!("{}", wait_msg);
-
-            let auth_url = match runtime.block_on(crate::modules::oauth_server::prepare_oauth_url(None, None)) {
-                Ok(url) => url,
-                Err(e) => {
-                    let _ = e;
-                    let err_msg = match lang {
-                        Lang::Zh => "\x1b[31m无法启动授权服务，请检查网络后重试。\x1b[0m".to_string(),
-                        Lang::En => "\x1b[31mCould not start authorization. Check your connection and try again.\x1b[0m".to_string(),
-                    };
-                    println!("{}", err_msg);
-                    wait_for_key(lang);
-                    continue;
-                }
-            };
-
-            open_browser(&auth_url);
-            let open_msg = match lang {
-                Lang::Zh => format!(
-                    "\x1b[1;32m✓ 已启动本地回调服务并尝试打开系统浏览器。\x1b[0m\n若浏览器未自动打开，请手动复制并在浏览器中访问以下授权链接:\n\x1b[4;34m{}\x1b[0m\n\n\x1b[2m等待浏览器授权完成... (可按 Ctrl+C 取消)\x1b[0m",
-                    auth_url
-                ),
-                Lang::En => format!(
-                    "\x1b[1;32m✓ Local callback service started. Opening browser.\x1b[0m\nIf browser does not open automatically, copy and visit this URL:\n\x1b[4;34m{}\x1b[0m\n\n\x1b[2mWaiting for browser authorization... (Press Ctrl+C to cancel)\x1b[0m",
-                    auth_url
-                ),
-            };
-            println!("{}", open_msg);
-
-            let token_res = match runtime.block_on(crate::modules::oauth_server::complete_oauth_flow(None)) {
-                Ok(t) => t,
-                Err(e) => {
-                    let _ = e;
-                    let fail_msg = match lang {
-                        Lang::Zh => "\x1b[31m授权未完成，请重新发起登录。\x1b[0m".to_string(),
-                        Lang::En => "\x1b[31mAuthorization did not complete. Start sign-in again.\x1b[0m".to_string(),
-                    };
-                    println!("{}", fail_msg);
-                    wait_for_key(lang);
-                    continue;
-                }
-            };
-
-            let refresh_token = match token_res.refresh_token {
-                Some(rt) => rt,
-                None => {
-                    let no_token_msg = match lang {
-                        Lang::Zh => "\x1b[31m未能获取到 Refresh Token，请撤销旧授权后重试。\x1b[0m",
-                        Lang::En => "\x1b[31mFailed to obtain Refresh Token. Revoke prior access and retry.\x1b[0m",
-                    };
-                    println!("{}", no_token_msg);
-                    wait_for_key(lang);
-                    continue;
-                }
-            };
-
-            match runtime.block_on(async {
-                let user_info = crate::modules::oauth::get_user_info(&token_res.access_token).await?;
-                let project_id = crate::modules::project_resolver::fetch_project_id(&token_res.access_token)
-                    .await
-                    .ok();
-                let token_data = crate::models::TokenData::new(
-                    token_res.access_token.clone(),
-                    refresh_token,
-                    token_res.expires_in,
-                    Some(user_info.email.clone()),
-                    project_id,
-                    None,
-                    false,
-                    token_res.id_token.clone(),
-                )
-                .with_oauth_client_key(token_res.oauth_client_key.clone());
-
-                let mut account = crate::modules::upsert_account(
-                    user_info.email.clone(),
-                    user_info.get_display_name(),
-                    token_data,
-                )?;
-
-                if crate::modules::automatic_quota_refresh_enabled() {
-                    let _ = crate::modules::account::fetch_quota_with_retry(&mut account).await;
-                }
-                Ok::<String, String>(account.email)
-            }) {
-                Ok(email) => {
-                    let succ_msg = match lang {
-                        Lang::Zh => format!("\x1b[1;32m✓ 账号添加成功: {}\x1b[0m", email),
-                        Lang::En => format!("\x1b[1;32m✓ Account added successfully: {}\x1b[0m", email),
-                    };
-                    println!("{}", succ_msg);
-                }
-                Err(e) => {
-                    let _ = e;
-                    let fail_msg = match lang {
-                        Lang::Zh => "\x1b[31m无法添加账号，请检查授权和网络后重试。\x1b[0m".to_string(),
-                        Lang::En => "\x1b[31mCould not add the account. Check authorization and your connection.\x1b[0m".to_string(),
-                    };
-                    println!("{}", fail_msg);
-                }
-            }
-            wait_for_key(lang);
-        }
-        Some(1) => {
-            print!("\x1b[2J\x1b[H");
-            let sub_title = match lang {
-                Lang::Zh => "手动导入凭据: Refresh Token",
-                Lang::En => "Manual Import: Refresh Token",
-            };
-            println!("\x1b[1m{}\x1b[0m\n", sub_title);
-
-            let tip = match lang {
-                Lang::Zh => "\x1b[90m(操作: 粘贴或输入 Token 后按 [回车] 确定  |  按 [Esc] 取消返回)\x1b[0m\n",
-                Lang::En => "\x1b[90m(Action: Paste or type Token and press [Enter]  |  Press [Esc] to cancel)\x1b[0m\n",
-            };
-            println!("{}", tip);
-
-            let prompt_text = match lang {
-                Lang::Zh => "请输入 Google Refresh Token: ",
-                Lang::En => "Enter Google Refresh Token: ",
-            };
-            let refresh_token = match prompt_input(prompt_text, 0, true) {
-                PromptResult::Confirmed(token) => token,
-                PromptResult::Cancelled => {
-                    continue;
-                }
-            };
-            if refresh_token.is_empty() {
-                continue;
-            }
-
-            let wait_msg = match lang {
-                Lang::Zh => "\x1b[2m正在验证 Token 并拉取账号详情...\x1b[0m",
-                Lang::En => "\x1b[2mVerifying Token and fetching profile...\x1b[0m",
-            };
-            println!("{}", wait_msg);
-
-            match runtime.block_on(async {
-                let token_res = crate::modules::oauth::refresh_access_token(&refresh_token, None).await?;
-                let user_info = crate::modules::oauth::get_user_info(&token_res.access_token).await?;
-                let project_id = crate::modules::project_resolver::fetch_project_id(&token_res.access_token)
-                    .await
-                    .ok();
-                let token_data = crate::models::TokenData::new(
-                    token_res.access_token.clone(),
-                    refresh_token,
-                    token_res.expires_in,
-                    Some(user_info.email.clone()),
-                    project_id,
-                    None,
-                    false,
-                    token_res.id_token.clone(),
-                )
-                .with_oauth_client_key(token_res.oauth_client_key.clone());
-
-                let mut account = crate::modules::upsert_account(
-                    user_info.email.clone(),
-                    user_info.get_display_name(),
-                    token_data,
-                )?;
-
-                if crate::modules::automatic_quota_refresh_enabled() {
-                    let _ = crate::modules::account::fetch_quota_with_retry(&mut account).await;
-                }
-                Ok::<String, String>(account.email)
-            }) {
-                Ok(email) => {
-                    let succ_msg = match lang {
-                        Lang::Zh => format!("\x1b[1;32m✓ 账号导入成功: {}\x1b[0m", email),
-                        Lang::En => format!("\x1b[1;32m✓ Account imported successfully: {}\x1b[0m", email),
-                    };
-                    println!("{}", succ_msg);
-                }
-                Err(e) => {
-                    let _ = e;
-                    let fail_msg = match lang {
-                        Lang::Zh => "\x1b[31m无法验证凭据，请检查凭据和网络后重试。\x1b[0m".to_string(),
-                        Lang::En => "\x1b[31mCould not verify the credentials. Check them and your connection.\x1b[0m".to_string(),
-                    };
-                    println!("{}", fail_msg);
-                }
-            }
-            wait_for_key(lang);
-        }
-        Some(2) | None => break,
-        _ => break,
+    let prompt = match lang { Lang::Zh => "本地账号邮箱 > ", Lang::En => "Local account email > " };
+    if let PromptResult::Confirmed(email) = prompt_line_with_cancel(prompt, 254) {
+        let ok = crate::modules::official::add_local(&email).is_ok();
+        println!("{}", match (lang, ok) {
+            (Lang::Zh, true) => "已添加本地记录，尚未登录。",
+            (Lang::Zh, false) => "请检查邮箱或重复记录。",
+            (Lang::En, true) => "Local entry added. Sign-in is pending.",
+            (Lang::En, false) => "Check the email or duplicate entries.",
+        });
+        wait_for_key(lang);
     }
-}
 }
 
 fn show_system_status(snapshot: &Snapshot, root: &Path, lang: Lang) {

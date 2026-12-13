@@ -12,21 +12,12 @@ interface AccountState {
     // Actions
     fetchAccounts: () => Promise<void>;
     fetchCurrentAccount: () => Promise<void>;
-    addAccount: (email: string, refreshToken: string) => Promise<void>;
+    addAccount: (email: string) => Promise<void>;
     deleteAccount: (accountId: string) => Promise<void>;
     deleteAccounts: (accountIds: string[]) => Promise<void>;
-    switchAccount: (accountId: string, targetIde?: string) => Promise<void>;
-    refreshQuota: (accountId: string) => Promise<void>;
-    refreshAllQuotas: () => Promise<accountService.RefreshStats>;
+    switchAccount: (accountId: string, targetIde?: string) => Promise<accountService.SwitchOutcome>;
     reorderAccounts: (accountIds: string[]) => Promise<void>;
 
-    // 新增 actions
-    startOAuthLogin: () => Promise<void>;
-    completeOAuthLogin: () => Promise<void>;
-    cancelOAuthLogin: () => Promise<void>;
-    importFromDb: () => Promise<void>;
-    importFromCustomDb: (path: string) => Promise<accountService.AccountFileImportReport>;
-    syncAccountFromDb: () => Promise<void>;
     updateAccountLabel: (accountId: string, label: string) => Promise<void>;
 }
 
@@ -64,10 +55,10 @@ export const useAccountStore = create<AccountState>((set, get) => ({
         }
     },
 
-    addAccount: async (email: string, refreshToken: string) => {
+    addAccount: async (email: string) => {
         set({ loading: true, error: null });
         try {
-            await accountService.addAccount(email, refreshToken);
+            await accountService.addAccount(email);
             await get().fetchAccounts();
             set({ loading: false });
         } catch (error) {
@@ -109,34 +100,9 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     switchAccount: async (accountId: string, targetIde?: string) => {
         set({ loading: true, error: null });
         try {
-            await accountService.switchAccount(accountId, targetIde);
-            await get().fetchCurrentAccount();
+            const outcome = await accountService.switchAccount(accountId, targetIde);
             set({ loading: false });
-        } catch (error) {
-            set({ error: String(error), loading: false });
-            throw error;
-        }
-    },
-
-    refreshQuota: async (accountId: string) => {
-        set({ loading: true, error: null });
-        try {
-            await accountService.fetchAccountQuota(accountId);
-            await get().fetchAccounts();
-            set({ loading: false });
-        } catch (error) {
-            set({ error: String(error), loading: false });
-            throw error;
-        }
-    },
-
-    refreshAllQuotas: async () => {
-        set({ loading: true, error: null });
-        try {
-            const stats = await accountService.refreshAllQuotas();
-            await get().fetchAccounts();
-            set({ loading: false });
-            return stats;
+            return outcome;
         } catch (error) {
             set({ error: String(error), loading: false });
             throw error;
@@ -168,84 +134,6 @@ export const useAccountStore = create<AccountState>((set, get) => ({
             console.error('[AccountStore] Reorder accounts failed:', error);
             set({ accounts });
             throw error;
-        }
-    },
-
-    startOAuthLogin: async () => {
-        set({ loading: true, error: null });
-        try {
-            await accountService.startOAuthLogin();
-            await get().fetchAccounts();
-            set({ loading: false });
-        } catch (error) {
-            set({ error: String(error), loading: false });
-            throw error;
-        }
-    },
-
-    completeOAuthLogin: async () => {
-        set({ loading: true, error: null });
-        try {
-            await accountService.completeOAuthLogin();
-            await get().fetchAccounts();
-            set({ loading: false });
-        } catch (error) {
-            set({ error: String(error), loading: false });
-            throw error;
-        }
-    },
-
-    cancelOAuthLogin: async () => {
-        try {
-            await accountService.cancelOAuthLogin();
-            set({ loading: false, error: null });
-        } catch (error) {
-            console.error('[Store] Cancel OAuth failed:', error);
-        }
-    },
-
-
-    importFromDb: async () => {
-        set({ loading: true, error: null });
-        try {
-            await accountService.importFromDb();
-            await Promise.all([
-                get().fetchAccounts(),
-                get().fetchCurrentAccount()
-            ]);
-            set({ loading: false });
-        } catch (error) {
-            set({ error: String(error), loading: false });
-            throw error;
-        }
-    },
-
-    importFromCustomDb: async (path: string) => {
-        set({ loading: true, error: null });
-        try {
-            const report = await accountService.importFromCustomDb(path);
-            await Promise.all([
-                get().fetchAccounts(),
-                get().fetchCurrentAccount()
-            ]);
-            set({ loading: false });
-            return report;
-        } catch (error) {
-            set({ error: String(error), loading: false });
-            throw error;
-        }
-    },
-
-    syncAccountFromDb: async () => {
-        try {
-            const syncedAccount = await accountService.syncAccountFromDb();
-            if (syncedAccount) {
-                console.log('[AccountStore] Account synced from DB:', syncedAccount.email);
-                await get().fetchAccounts();
-                set({ currentAccount: syncedAccount });
-            }
-        } catch (error) {
-            console.error('[AccountStore] Sync from DB failed:', error);
         }
     },
 

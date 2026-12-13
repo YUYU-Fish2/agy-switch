@@ -1,4 +1,12 @@
-import type { ExportAccountItem } from '../services/accountService';
+interface ExportAccountItem {
+    email: string;
+    refresh_token: string;
+    name?: string;
+    oauth_client_key?: string;
+    is_gcp_tos?: boolean;
+    project_id?: string;
+    custom_label?: string;
+}
 
 /** Preserve transfer metadata; reject malformed JSON instead of extracting stray secrets. */
 export function parseAccountTransfer(input: string): ExportAccountItem[] {

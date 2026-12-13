@@ -259,14 +259,10 @@ pub fn run() {
             }
         }))
         .manage(modules::desktop::DesktopRuntime::default())
-        .manage(modules::auto_switch::Runtime::default())
         .setup(move |app| {
             info!("Setup starting...");
             #[cfg(target_os = "macos")]
             modules::desktop::install_dashboard_shortcut(app.handle())?;
-            modules::auto_switch::start(app.handle().clone());
-            modules::quota_refresh::start(app.handle().clone());
-            modules::account_sync::start(app.handle().clone());
             if tray_enabled {
                 match modules::tray::create_tray(app.handle()) {
                     Ok(()) => {
@@ -313,27 +309,12 @@ pub fn run() {
             commands::delete_accounts,
             commands::reorder_accounts,
             commands::switch_account,
-            commands::export_accounts,
-            commands::save_account_export,
-            commands::import_account_transfer,
+            commands::manage_chrome_profile,
             commands::get_current_account,
-            commands::fetch_account_quota,
-            commands::refresh_all_quotas,
+            commands::query_official_usage,
             commands::resolve_quota_refresh_notice,
             commands::load_config,
             commands::save_config,
-            commands::prepare_oauth_url,
-            commands::start_oauth_login,
-            commands::complete_oauth_login,
-            commands::cancel_oauth_login,
-            commands::submit_oauth_code,
-            commands::list_oauth_clients,
-            commands::get_active_oauth_client,
-            commands::set_active_oauth_client,
-            commands::import_from_db,
-            commands::import_local_accounts_report,
-            commands::import_custom_db,
-            commands::sync_account_from_db,
             commands::open_data_folder,
             commands::get_data_dir_path,
             commands::show_main_window,

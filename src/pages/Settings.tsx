@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Clock3, Database, FolderOpen, Globe2, HardDrive, Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
+import { Check, Database, FolderOpen, Globe2, HardDrive, Monitor, Moon, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useConfigStore } from '../stores/useConfigStore';
 import { AppConfig } from '../types/config';
@@ -12,7 +12,6 @@ import DashboardSettings from '../components/settings/DashboardSettings';
 import ModelDisplaySettings from '../components/settings/ModelDisplaySettings';
 import ExperimentalSettings from '../components/settings/ExperimentalSettings';
 import NetworkSettings from '../components/settings/NetworkSettings';
-import { AutoSwitchSettings } from '../components/autoSwitch/AutoSwitch';
 import SettingsNavigation, { SETTINGS_SECTIONS, SettingsSection } from '../components/settings/SettingsNavigation';
 import '../components/settings/SettingsLayout.css';
 
@@ -21,8 +20,6 @@ const LANGUAGES = [
     { code: 'en', label: 'English' },
 ];
 
-const REFRESH_INTERVALS = [5, 15, 30, 60];
-const SYNC_INTERVALS = [1, 5, 15, 30];
 
 function Settings() {
     const { t } = useTranslation();
@@ -78,26 +75,6 @@ function Settings() {
         { value: 'dark', label: t('local_settings.dark'), icon: Moon },
     ];
     const selectedLanguage = config?.language?.toLowerCase().startsWith('en') ? 'en' : 'zh';
-    const refreshInterval = config?.refresh_interval ?? 15;
-    const syncInterval = config?.sync_interval ?? 5;
-    const refreshOptions = [...new Set([...REFRESH_INTERVALS, refreshInterval])].sort((a, b) => a - b);
-    const syncOptions = [...new Set([...SYNC_INTERVALS, syncInterval])].sort((a, b) => a - b);
-
-    const renderSwitch = (enabled: boolean, label: string, onClick: () => void) => (
-        <button
-            type="button"
-            role="switch"
-            aria-label={label}
-            aria-checked={enabled}
-            disabled={!config}
-            onClick={onClick}
-            className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-            <span className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${enabled ? 'bg-blue-600' : 'bg-gray-300 dark:bg-slate-600'}`}>
-                <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${enabled ? 'translate-x-[22px]' : 'translate-x-0.5'}`} />
-            </span>
-        </button>
-    );
 
     const content: Record<SettingsSection, React.ReactNode> = {
         general: (
@@ -292,77 +269,10 @@ function Settings() {
                 {/* 1. 卡片与列表展示模型 */}
                 <ModelDisplaySettings embedded />
 
-                {/* 2. 定时后台刷新与多端同步 */}
-                <section className="rounded-2xl border border-gray-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900/80 divide-y divide-gray-100 dark:divide-slate-800">
-                    <div className="p-5 sm:p-6">
-                        <div className="flex items-start justify-between gap-4">
-                            <div>
-                                <div className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100">
-                                    <RefreshCw className="h-4 w-4 text-blue-500" />
-                                    <span>{t('local_settings.auto_refresh')}</span>
-                                    <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
-                                        {t('local_settings.auto_refresh_badge')}
-                                    </span>
-                                </div>
-                                <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-                                    {t('local_settings.auto_refresh_desc')}
-                                </p>
-                            </div>
-                            {renderSwitch(Boolean(config?.auto_refresh), t('local_settings.auto_refresh'), () => updateConfig({ auto_refresh: !config?.auto_refresh }))}
-                        </div>
-                        <div className="mt-4 flex items-center justify-between gap-3 border-t border-gray-100 pt-3 dark:border-slate-800">
-                            <label htmlFor="refresh-interval" className="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-300">
-                                <Clock3 className="h-3.5 w-3.5 text-gray-400" />
-                                {t('local_settings.refresh_interval')}
-                            </label>
-                            <select
-                                id="refresh-interval"
-                                value={refreshInterval}
-                                disabled={!config || !config.auto_refresh}
-                                onChange={(event) => updateConfig({ refresh_interval: Number(event.target.value) })}
-                                className="select select-sm select-bordered w-32 border-gray-200 bg-white text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-gray-200 text-xs rounded-lg"
-                            >
-                                {refreshOptions.map((minutes) => <option key={minutes} value={minutes}>{t('local_settings.minutes', { count: minutes })}</option>)}
-                            </select>
-                        </div>
-                    </div>
-
-                    <div className="p-5 sm:p-6">
-                        <div className="flex items-start justify-between gap-4">
-                            <div>
-                                <div className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100">
-                                    <Database className="h-4 w-4 text-emerald-500" />
-                                    <span>{t('local_settings.auto_sync')}</span>
-                                    <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-gray-100 text-gray-600 dark:bg-slate-800 dark:text-gray-300">
-                                        {t('local_settings.auto_sync_badge', '可选，默认关闭')}
-                                    </span>
-                                </div>
-                                <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-                                    {t('local_settings.auto_sync_desc')}
-                                </p>
-                            </div>
-                            {renderSwitch(Boolean(config?.auto_sync), t('local_settings.auto_sync'), () => updateConfig({ auto_sync: !config?.auto_sync }))}
-                        </div>
-                        <div className="mt-4 flex items-center justify-between gap-3 border-t border-gray-100 pt-3 dark:border-slate-800">
-                            <label htmlFor="sync-interval" className="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-300">
-                                <Clock3 className="h-3.5 w-3.5 text-gray-400" />
-                                {t('local_settings.sync_interval')}
-                            </label>
-                            <select
-                                id="sync-interval"
-                                value={syncInterval}
-                                disabled={!config || !config.auto_sync}
-                                onChange={(event) => updateConfig({ sync_interval: Number(event.target.value) })}
-                                className="select select-sm select-bordered w-32 border-gray-200 bg-white text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-gray-200 text-xs rounded-lg"
-                            >
-                                {syncOptions.map((minutes) => <option key={minutes} value={minutes}>{t('local_settings.minutes', { count: minutes })}</option>)}
-                            </select>
-                        </div>
-                    </div>
-                </section>
+                <section className="rounded-2xl border border-base-300 p-5 text-sm leading-6">{t('accounts.official_mode')}</section>
             </div>
         ),
-        autoSwitch: <AutoSwitchSettings />,
+        autoSwitch: <section className="rounded-2xl border border-base-300 p-5 text-sm leading-6">{t('accounts.official_mode')}</section>,
         experimental: <ExperimentalSettings active={section === 'experimental'} />,
     };
 

@@ -26,15 +26,12 @@ import AccountCard from './AccountCard';
 interface AccountGridProps {
     accounts: Account[];
     selectedIds: Set<string>;
-    refreshingIds: Set<string>;
     onToggleSelect: (id: string) => void;
     currentAccountId: string | null;
     switchingAccountId: string | null;
     onSwitch: (accountId: string, targetIde?: string) => void;
-    onRefresh: (accountId: string) => void;
     onEditLabel: (accountId: string) => void;
     onDelete: (accountId: string) => void;
-    onExport?: (accountId: string) => void;
     onViewCycleHistory?: (accountId: string) => void;
     onReorder?: (accountIds: string[]) => void;
     quotaWindow?: '5h' | 'weekly';
@@ -44,15 +41,12 @@ interface AccountGridProps {
 interface SortableAccountCardProps {
     account: Account;
     selected: boolean;
-    isRefreshing: boolean;
     isCurrent: boolean;
     isSwitching: boolean;
     onSelect: () => void;
     onSwitch: (targetIde?: string) => void;
-    onRefresh: () => void;
     onEditLabel: () => void;
     onDelete: () => void;
-    onExport?: () => void;
     onViewCycleHistory?: () => void;
     quotaWindow?: '5h' | 'weekly';
     valuations?: BucketValuation[];
@@ -61,15 +55,12 @@ interface SortableAccountCardProps {
 function SortableAccountCard({
     account,
     selected,
-    isRefreshing,
     isCurrent,
     isSwitching,
     onSelect,
     onSwitch,
-    onRefresh,
     onEditLabel,
     onDelete,
-    onExport,
     onViewCycleHistory,
     quotaWindow,
     valuations,
@@ -95,15 +86,12 @@ function SortableAccountCard({
             <AccountCard
                 account={account}
                 selected={selected}
-                isRefreshing={isRefreshing}
                 isCurrent={isCurrent}
                 isSwitching={isSwitching}
                 onSelect={onSelect}
                 onSwitch={onSwitch}
-                onRefresh={onRefresh}
                 onEditLabel={onEditLabel}
                 onDelete={onDelete}
-                onExport={onExport}
                 onViewCycleHistory={onViewCycleHistory}
                 quotaWindow={quotaWindow}
                 valuations={valuations}
@@ -117,15 +105,12 @@ function SortableAccountCard({
 function AccountGrid({
     accounts,
     selectedIds,
-    refreshingIds,
     onToggleSelect,
     currentAccountId,
     switchingAccountId,
     onSwitch,
-    onRefresh,
     onEditLabel,
     onDelete,
-    onExport,
     onViewCycleHistory,
     onReorder,
     quotaWindow,
@@ -187,15 +172,12 @@ function AccountGrid({
                             key={account.id}
                             account={account}
                             selected={selectedIds.has(account.id)}
-                            isRefreshing={refreshingIds.has(account.id)}
                             isCurrent={account.id === currentAccountId}
                             isSwitching={account.id === switchingAccountId}
                             onSelect={() => onToggleSelect(account.id)}
                             onSwitch={(targetIde?: string) => onSwitch(account.id, targetIde)}
-                            onRefresh={() => onRefresh(account.id)}
                             onEditLabel={() => onEditLabel(account.id)}
                             onDelete={() => onDelete(account.id)}
-                            onExport={() => onExport?.(account.id)}
                             onViewCycleHistory={() => onViewCycleHistory?.(account.id)}
                             quotaWindow={quotaWindow}
                             valuations={valuationsMap?.[account.id]}
@@ -211,12 +193,10 @@ function AccountGrid({
                         <AccountCard
                             account={activeAccount}
                             selected={selectedIds.has(activeAccount.id)}
-                            isRefreshing={refreshingIds.has(activeAccount.id)}
                             isCurrent={activeAccount.id === currentAccountId}
                             isSwitching={activeAccount.id === switchingAccountId}
                             onSelect={() => {}}
                             onSwitch={() => {}}
-                            onRefresh={() => {}}
                             onEditLabel={() => {}}
                             onDelete={() => {}}
                             quotaWindow={quotaWindow}

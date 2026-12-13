@@ -53,9 +53,8 @@ fn resolve_ids(snapshot: &Snapshot, selectors: &[String]) -> Result<Vec<String>>
 }
 
 pub(super) fn save_policy(root: &Path, expected: &Config, config: &Config) -> Result<()> {
+    if config.enabled { return Err(CliError::data("Automatic switching is disabled. Use official sign-in.")); }
     config.validate().map_err(|_| CliError { code: 2, message: "Invalid policy: reserve must be 1–98%, minimum must exceed reserve (up to 100%), and enabling requires unique backup accounts." })?;
-    let snapshot = Snapshot::read(root)?;
-    if config.enabled && config.candidate_account_ids.iter().any(|id| !snapshot.accounts.iter().any(|a| &a.id == id)) { return Err(CliError::missing()); }
     if config == expected { return Ok(()); }
     std::fs::create_dir_all(root).map_err(|_| CliError::data("Cannot create the settings directory."))?;
     auto_switch::save_config_at(root, expected, config).map_err(|error| match error.as_str() {
@@ -72,12 +71,12 @@ pub(super) fn policy_text(config: &Config, lang: Lang) -> String {
     let strategy = match (lang, config.strategy) { (Lang::Zh, Strategy::Priority) => "优先顺序", (Lang::Zh, Strategy::RoundRobin) => "轮询", (Lang::En, Strategy::Priority) => "Priority", (Lang::En, Strategy::RoundRobin) => "Round robin" };
     let target = match config.target { Target::App => if zh { "全域同步" } else { "Global sync" }, Target::AppCli => "APP + agy", Target::Ide => "IDE", Target::Vscode => "VS Code" };
     let model = match (lang, config.monitored_model.as_str()) { (Lang::Zh, "all") => "全部模型", (Lang::En, "all") => "All models", (_, "gemini") => "Gemini", (Lang::Zh, "claude") => "Claude 和 GPT", (Lang::En, "claude") => "Claude & GPT", (_, value) => value };
-    if zh { format!("智能切换策略: {enabled}\n切换时机: {mode}\n账号选择顺序: {strategy}\n同步目标: {target}\n监控模型: {}\n保留额度: {}%\n候选最低额度: {}%\n候选账号顺序: {}\n后台执行需要运行 agy-switch 桌面应用。", terminal_text(model), config.reserve_percentage, config.candidate_min_percentage, config.candidate_account_ids.iter().map(|s| terminal_text(s)).collect::<Vec<_>>().join(" → ")) }
-    else { format!("Smart switching: {enabled}\nSwitch timing: {mode}\nAccount selection order: {strategy}\nSync target: {target}\nMonitored models: {}\nReserve: {}%\nBackup minimum: {}%\nCandidate order: {}\nBackground execution requires the agy-switch desktop app.", terminal_text(model), config.reserve_percentage, config.candidate_min_percentage, config.candidate_account_ids.iter().map(|s| terminal_text(s)).collect::<Vec<_>>().join(" → ")) }
+    if zh { format!("智能切换策略: {enabled}\n切换时机: {mode}\n账号选择顺序: {strategy}\n同步目标: {target}\n监控模型: {}\n保留额度: {}%\n候选最低额度: {}%\n候选账号顺序: {}\n仅保留旧设置，不执行自动切换。", terminal_text(model), config.reserve_percentage, config.candidate_min_percentage, config.candidate_account_ids.iter().map(|s| terminal_text(s)).collect::<Vec<_>>().join(" → ")) }
+    else { format!("Smart switching: {enabled}\nSwitch timing: {mode}\nAccount selection order: {strategy}\nSync target: {target}\nMonitored models: {}\nReserve: {}%\nBackup minimum: {}%\nCandidate order: {}\nHistorical settings only. Automatic switching is disabled.", terminal_text(model), config.reserve_percentage, config.candidate_min_percentage, config.candidate_account_ids.iter().map(|s| terminal_text(s)).collect::<Vec<_>>().join(" → ")) }
 }
 
 fn policy_output(config: &Config, json: bool, lang: Lang) -> String {
-    if json { serde_json::json!({"schema_version": 1, "policy": config, "executor": "desktop_app"}).to_string() } else { policy_text(config, lang) }
+    if json { serde_json::json!({"schema_version": 1, "policy": config, "executor": "disabled"}).to_string() } else { policy_text(config, lang) }
 }
 pub(super) fn show_policy(root: &Path, json: bool) -> Result<String> {
     Ok(policy_output(&read_policy(root)?, json, Lang::current(root)))

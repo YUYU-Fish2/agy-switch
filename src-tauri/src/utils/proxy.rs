@@ -324,10 +324,10 @@ fn parse_kde(text: &str) -> Result<Routes, String> {
     })
 }
 
-pub(crate) fn configure_rquest(
-    mut builder: rquest::ClientBuilder,
+pub(crate) fn configure_with_route(
+    mut builder: reqwest::ClientBuilder,
     route: &Routing,
-) -> Result<rquest::ClientBuilder, String> {
+) -> Result<reqwest::ClientBuilder, String> {
     match route {
         Routing::NativeSystem => {}
         Routing::Direct => builder = builder.no_proxy(),
@@ -340,12 +340,12 @@ pub(crate) fn configure_rquest(
             ] {
                 if let Some(value) = value {
                     let proxy = match kind {
-                        "http" => rquest::Proxy::http(value),
-                        "https" => rquest::Proxy::https(value),
-                        _ => rquest::Proxy::all(value),
+                        "http" => reqwest::Proxy::http(value),
+                        "https" => reqwest::Proxy::https(value),
+                        _ => reqwest::Proxy::all(value),
                     }
                     .map_err(|_| "Invalid proxy settings.")?
-                    .no_proxy(rquest::NoProxy::from_string(&routes.bypass));
+                    .no_proxy(reqwest::NoProxy::from_string(&routes.bypass));
                     builder = builder.proxy(proxy);
                 }
             }
@@ -499,8 +499,8 @@ mod tests {
             http: Some(address),
             ..Routes::default()
         });
-        let client = configure_rquest(
-            rquest::Client::builder().timeout(Duration::from_secs(5)),
+        let client = configure_with_route(
+            reqwest::Client::builder().timeout(Duration::from_secs(5)),
             &route,
         )
         .unwrap()
@@ -596,8 +596,8 @@ mod tests {
                 )
                 .unwrap();
         });
-        let client = configure_rquest(
-            rquest::Client::builder().timeout(Duration::from_secs(5)),
+        let client = configure_with_route(
+            reqwest::Client::builder().timeout(Duration::from_secs(5)),
             &Routing::Fixed(Routes {
                 all: Some(address),
                 ..Routes::default()

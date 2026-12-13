@@ -1,6 +1,6 @@
 import { weeklyQuotaItems, modelQuotaForWindow, modelQuotaPoolKind } from '../../utils/menuBarQuota';
 import { useMemo } from 'react';
-import { Download, ArrowRightLeft, RefreshCw, Trash2, Lock, Ban, Diamond, Gem, Circle, Sparkles, Tag, Clock, GripVertical, BrainCircuit, CheckCircle2, Activity } from 'lucide-react';
+import { ArrowRightLeft, Trash2, Lock, Ban, Diamond, Gem, Circle, Sparkles, Tag, Clock, GripVertical, BrainCircuit, CheckCircle2, Activity } from 'lucide-react';
 import { Account } from '../../types/account';
 import { cn } from '../../utils/cn';
 import { useTranslation } from 'react-i18next';
@@ -18,13 +18,10 @@ interface AccountCardProps {
     selected: boolean;
     onSelect: () => void;
     isCurrent: boolean;
-    isRefreshing: boolean;
     isSwitching?: boolean;
     onSwitch: (targetIde?: string) => void;
-    onRefresh: () => void;
     onEditLabel: () => void;
     onDelete: () => void;
-    onExport?: () => void;
     onViewCycleHistory?: () => void;
     quotaWindow?: '5h' | 'weekly';
     valuations?: BucketValuation[];
@@ -40,13 +37,10 @@ function AccountCard({
     selected,
     onSelect,
     isCurrent: propIsCurrent,
-    isRefreshing,
     isSwitching = false,
     onSwitch,
-    onRefresh,
     onEditLabel,
     onDelete,
-    onExport,
     onViewCycleHistory,
     quotaWindow,
     valuations,
@@ -87,7 +81,7 @@ function AccountCard({
             isCurrent
                 ? "bg-blue-50/80 border-blue-500/80 dark:bg-blue-950/40 dark:border-blue-400/80"
                 : "bg-white dark:bg-base-100 border-gray-200 dark:border-base-300",
-            (isRefreshing || isDisabled) && "opacity-70",
+            (isDisabled) && "opacity-70",
             isDragging && "shadow-xl ring-2 ring-blue-500/30"
         )}>
             {/* Header: Grip Handle (left) + Column (Row 1: Selection + Full Email, Row 2: Badges + Date) */}
@@ -108,7 +102,7 @@ function AccountCard({
                         <AccountSelection
                             checked={selected}
                             onChange={onSelect}
-                            disabled={isRefreshing}
+
                             label={t('accounts.select_account', { email: account.email })}
                         />
                         <h3 className={cn(
@@ -319,22 +313,9 @@ function AccountCard({
                         <ArrowRightLeft className={cn("w-3.5 h-3.5", isSwitching && "animate-spin")} />
                     </button>
                     <button
-                        className={cn(
-                            "p-1.5 rounded-lg transition-all text-gray-400 dark:text-gray-500",
-                            isRefreshing
-                                ? "text-green-600 bg-green-50 dark:text-green-400 dark:bg-green-900/20 cursor-not-allowed"
-                                : "hover:text-green-600 dark:hover:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                        )}
-                        onClick={(e) => { e.stopPropagation(); onRefresh(); }}
-                        disabled={isRefreshing || isDisabled}
-                        title={isDisabled ? t('accounts.disabled_tooltip') : t('accounts.refresh_quota')}
-                    >
-                        <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
-                    </button>
-                    <button
                         className="p-1.5 rounded-lg transition-all text-gray-400 hover:text-orange-600 hover:bg-orange-50 dark:hover:text-orange-400 dark:hover:bg-orange-900/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
                         onClick={(e) => { e.stopPropagation(); onEditLabel(); }}
-                        disabled={isRefreshing || isSwitching}
+                        disabled={isSwitching}
                         title={t('accounts.edit_remark', '编辑备注')}
                         aria-label={`${t('accounts.edit_remark', '编辑备注')} ${account.email}`}
                     >
@@ -343,7 +324,7 @@ function AccountCard({
                     <button
                         className="p-1.5 rounded-lg transition-all text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
                         onClick={(e) => { e.stopPropagation(); onDelete(); }}
-                        disabled={isRefreshing || isSwitching}
+                        disabled={isSwitching}
                         title={t('accounts.delete_account')}
                         aria-label={`${t('accounts.delete_account')} ${account.email}`}
                     >
@@ -357,16 +338,6 @@ function AccountCard({
                             onClick={e => { e.stopPropagation(); onViewCycleHistory(); }}
                         >
                             <Activity className="w-3.5 h-3.5" />
-                        </button>
-                    )}
-                    {onExport && (
-                        <button
-                            className="p-1.5 rounded-lg transition-all text-gray-400 dark:text-gray-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30"
-                            title={t('accounts.export_account')}
-                            aria-label={t('accounts.export_account')}
-                            onClick={event => { event.stopPropagation(); onExport(); }}
-                        >
-                            <Download className="w-3.5 h-3.5" />
                         </button>
                     )}
                 </div>

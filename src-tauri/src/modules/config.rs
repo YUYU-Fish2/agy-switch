@@ -88,13 +88,13 @@ fn set_desktop_preferences_at(path: &Path, preferences: &DesktopPreferences) -> 
 
 /// Load application configuration.
 pub fn load_app_config() -> Result<AppConfig, String> {
-    load_config_at(&get_data_dir()?.join(CONFIG_FILE))
+    load_config_at(&get_data_dir()?.join(CONFIG_FILE)).map(manual_only)
 }
 
 /// Save ordinary application settings atomically, preserving the separately
 /// managed desktop, menu and dashboard preferences from disk configuration.
 pub fn save_app_config(config: &AppConfig) -> Result<(), String> {
-    save_config_at(&get_data_dir()?.join(CONFIG_FILE), config)
+    save_config_at(&get_data_dir()?.join(CONFIG_FILE), &manual_only(config.clone()))
 }
 
 /// Persist only the desktop preferences after their OS-backed transaction.
@@ -104,9 +104,15 @@ pub fn set_saved_desktop_preferences(preferences: &DesktopPreferences) -> Result
     set_desktop_preferences_at(&get_data_dir()?.join(CONFIG_FILE), preferences)
 }
 
-/// Close the one-time quota notice, optionally restoring automatic refresh.
-pub fn resolve_quota_refresh_notice(enable_auto_refresh: bool) -> Result<AppConfig, String> {
-    resolve_quota_refresh_notice_at(&get_data_dir()?.join(CONFIG_FILE), enable_auto_refresh)
+fn manual_only(mut config: AppConfig) -> AppConfig {
+    config.auto_sync = false;
+    config.auto_refresh = false;
+    config.quota_refresh_notice.pending = false;
+    config
+}
+
+pub fn resolve_quota_refresh_notice(_enable_auto_refresh: bool) -> Result<AppConfig, String> {
+    load_app_config()
 }
 
 /// Whether background quota queries may run. An unreadable configuration counts as off.

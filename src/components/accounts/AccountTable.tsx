@@ -27,8 +27,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
     GripVertical,
-    Download, ArrowRightLeft,
-    RefreshCw,
+    ArrowRightLeft,
     Trash2,
     Lock,
     Ban,
@@ -65,16 +64,13 @@ import { getAccountTier } from '../../utils/accountTier';
 interface AccountTableProps {
     accounts: Account[];
     selectedIds: Set<string>;
-    refreshingIds: Set<string>;
     onToggleSelect: (id: string) => void;
     onToggleAll: () => void;
     currentAccountId: string | null;
     switchingAccountId: string | null;
     onSwitch: (accountId: string, targetIde?: string) => void;
-    onRefresh: (accountId: string) => void;
     onEditLabel: (accountId: string) => void;
     onDelete: (accountId: string) => void;
-    onExport?: (accountId: string) => void;
     onViewCycleHistory?: (accountId: string) => void;
     /** 拖拽排序回调，当用户完成拖拽时触发 */
     onReorder?: (accountIds: string[]) => void;
@@ -85,16 +81,13 @@ interface AccountTableProps {
 interface SortableRowProps {
     account: Account;
     selected: boolean;
-    isRefreshing: boolean;
     isCurrent: boolean;
     isSwitching: boolean;
     isDragging?: boolean;
     onSelect: () => void;
     onSwitch: (targetIde?: string) => void;
-    onRefresh: () => void;
     onEditLabel: () => void;
     onDelete: () => void;
-    onExport?: () => void;
     onViewCycleHistory?: () => void;
     quotaWindow?: '5h' | 'weekly';
     valuations?: BucketValuation[];
@@ -104,14 +97,11 @@ interface SortableRowProps {
 interface AccountRowContentProps {
     account: Account;
     isCurrent: boolean;
-    isRefreshing: boolean;
     isSwitching: boolean;
     isDisabled: boolean;
     onSwitch: (targetIde?: string) => void;
-    onRefresh: () => void;
     onEditLabel: () => void;
     onDelete: () => void;
-    onExport?: () => void;
     onViewCycleHistory?: () => void;
     quotaWindow?: '5h' | 'weekly';
     valuations?: BucketValuation[];
@@ -195,16 +185,13 @@ function extractAccountResetTime(account: Account, quotaWindow?: '5h' | 'weekly'
 function SortableAccountRow({
     account,
     selected,
-    isRefreshing,
     isCurrent,
     isSwitching,
     isDragging,
     onSelect,
     onSwitch,
-    onRefresh,
     onEditLabel,
     onDelete,
-    onExport,
     onViewCycleHistory,
     quotaWindow,
     valuations,
@@ -266,21 +253,18 @@ function SortableAccountRow({
                 <AccountSelection
                     checked={selected}
                     onChange={onSelect}
-                    disabled={isRefreshing}
+
                     label={t('accounts.select_account', { email: account.email })}
                 />
             </td>
             <AccountRowContent
                 account={account}
                 isCurrent={isCurrent}
-                isRefreshing={isRefreshing}
                 isSwitching={isSwitching}
                 isDisabled={Boolean(account.disabled)}
                 onSwitch={onSwitch}
-                onRefresh={onRefresh}
                 onEditLabel={onEditLabel}
                 onDelete={onDelete}
-                onExport={onExport}
                 onViewCycleHistory={onViewCycleHistory}
                 quotaWindow={quotaWindow}
                 valuations={valuations}
@@ -296,14 +280,11 @@ function SortableAccountRow({
 function AccountRowContent({
     account,
     isCurrent,
-    isRefreshing,
     isSwitching,
     isDisabled,
     onSwitch,
-    onRefresh,
     onEditLabel,
     onDelete,
-    onExport,
     onViewCycleHistory,
     quotaWindow,
     valuations,
@@ -561,24 +542,11 @@ function AccountRowContent({
                         <ArrowRightLeft className={cn("w-3.5 h-3.5", isSwitching && "animate-spin")} />
                     </button>
                     <button
-                        className={cn(
-                            "p-1.5 rounded-lg transition-all text-gray-500 dark:text-gray-400",
-                            isRefreshing
-                                ? "bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 cursor-not-allowed"
-                                : "hover:text-green-600 dark:hover:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-500 dark:disabled:hover:text-gray-400"
-                        )}
-                        onClick={(e) => { e.stopPropagation(); onRefresh(); }}
-                        title={isDisabled ? t('accounts.disabled_tooltip') : (isRefreshing ? t('common.refreshing') : t('accounts.refresh_quota'))}
-                        disabled={isRefreshing || isDisabled}
-                    >
-                        <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
-                    </button>
-                    <button
                         className="p-1.5 text-gray-500 dark:text-gray-400 rounded-lg transition-all hover:text-orange-600 dark:hover:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-500"
                         onClick={(e) => { e.stopPropagation(); onEditLabel(); }}
                         title={t('accounts.edit_remark', '编辑备注')}
                         aria-label={`${t('accounts.edit_remark', '编辑备注')} ${account.email}`}
-                        disabled={isRefreshing || isSwitching}
+                        disabled={isSwitching}
                     >
                         <Tag className="w-3.5 h-3.5" />
                     </button>
@@ -587,7 +555,7 @@ function AccountRowContent({
                         onClick={(e) => { e.stopPropagation(); onDelete(); }}
                         title={t('accounts.delete_account')}
                         aria-label={`${t('accounts.delete_account')} ${account.email}`}
-                        disabled={isRefreshing || isSwitching}
+                        disabled={isSwitching}
                     >
                         <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -599,16 +567,6 @@ function AccountRowContent({
                             onClick={event => { event.stopPropagation(); onViewCycleHistory(); }}
                         >
                             <Activity className="w-3.5 h-3.5" />
-                        </button>
-                    )}
-                    {onExport && (
-                        <button
-                            className="p-1.5 rounded-lg transition-all text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30"
-                            title={t('accounts.export_account')}
-                            aria-label={t('accounts.export_account')}
-                            onClick={event => { event.stopPropagation(); onExport(); }}
-                        >
-                            <Download className="w-3.5 h-3.5" />
                         </button>
                     )}
                 </div>
@@ -628,16 +586,13 @@ function AccountRowContent({
 function AccountTable({
     accounts,
     selectedIds,
-    refreshingIds,
     onToggleSelect,
     onToggleAll,
     currentAccountId,
     switchingAccountId,
     onSwitch,
-    onRefresh,
     onEditLabel,
     onDelete,
-    onExport,
     onViewCycleHistory,
     onReorder,
     quotaWindow,
@@ -809,16 +764,13 @@ function AccountTable({
                                     key={account.id}
                                     account={account}
                                     selected={selectedIds.has(account.id)}
-                                    isRefreshing={refreshingIds.has(account.id)}
                                     isCurrent={account.id === currentAccountId}
                                     isSwitching={account.id === switchingAccountId}
                                     isDragging={account.id === activeId}
                                     onSelect={() => onToggleSelect(account.id)}
                                     onSwitch={(targetIde?: string) => onSwitch(account.id, targetIde)}
-                                    onRefresh={() => onRefresh(account.id)}
                                     onEditLabel={() => onEditLabel(account.id)}
                                     onDelete={() => onDelete(account.id)}
-                                    onExport={() => onExport?.(account.id)}
                                     onViewCycleHistory={() => onViewCycleHistory?.(account.id)}
                                     quotaWindow={quotaWindow}
                                     valuations={valuationsMap?.[account.id]}
@@ -859,10 +811,8 @@ function AccountTable({
                                     <AccountRowContent
                                         account={activeAccount}
                                         isCurrent={activeAccount.id === currentAccountId}
-                                        isRefreshing={refreshingIds.has(activeAccount.id)}
                                         isSwitching={activeAccount.id === switchingAccountId}
                                         onSwitch={() => { }}
-                                        onRefresh={() => { }}
                                         onEditLabel={() => { }}
                                         onDelete={() => { }}
                                         isDisabled={Boolean(activeAccount.disabled)}

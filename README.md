@@ -7,23 +7,15 @@
 
 ## What it does
 
-AntiGravity Switch brings your Antigravity accounts into one place. See which accounts have quota left, choose the one you want to use, and review token usage recorded on your machine. Use the desktop app, the menu bar or system tray, or the terminal—all share the same saved accounts.
+This branch hands sign-in to the official client. The desktop, tray and terminal share local account records. Earlier release downloads can still use the old workflow.
 
-- **Manage accounts:** add accounts, check quotas and reset times, edit remarks, reorder accounts, disable unavailable ones, and export or restore accounts across devices.
-- **Switch quickly:** select an account from the app or quick dashboard. Optional smart switching selects a backup account when quota runs low.
-- **Understand usage:** see input, output and cached tokens, usage trends, and estimated API costs by model.
-- **Work from the terminal:** manage accounts, edit switching policies, sort candidates, and check for updates with keyboard controls or commands.
+- Save emails and remarks, reorder accounts and review local usage and cost estimates.
+- On Windows, match a Chrome profile by email or choose one under Edit Remark.
+- Check usage for the current official CLI session on demand. Historical selections are unverified. Automatic switching and background quota batches are disabled.
 
-### Supported clients
+[Account guide](docs/account-scopes.md) · [Windows sign-in](docs/windows.md#integrated-chrome-sign-in)
 
-| Client | What AntiGravity Switch synchronizes |
-| --- | --- |
-| Antigravity desktop app | The selected account's desktop credentials |
-| Antigravity CLI (`agy`) | The native CLI session alongside desktop credentials; initialize the client first |
-| Antigravity IDE | Before 2.6: the standalone IDE's own credentials. 2.6 and later share the desktop sign-in and reopen with it |
-| Antigravity extension for VS Code | Extension credentials without restarting the VS Code host |
-
-The account page and quick dashboard switch App and initialized `agy` sessions together. Independent IDE switching is available through the management CLI and smart-switch settings for IDE versions before 2.6; IDE 2.6 and later share the App sign-in, so switching the App also reopens a running IDE. In smart-switch settings, choose Global Sync, Desktop App & CLI, Antigravity IDE, or VS Code Extension. Install and initialize the clients you use first. Compatibility depends on the installed client version and credential store; switching does not migrate running tasks. The management command `agy-switch` is separate from Google's `agy`. [Account scopes](docs/account-scopes.md)
+Screenshots below show earlier versions. Some controls have changed.
 
 <table>
   <tr>
@@ -101,10 +93,10 @@ For terminal use only, download the **Linux AMD64 console tarball**. Desktop tra
 
 ## First use
 
-1. **Add an account** — Open Accounts and choose the add button. Use Google authorization, a refresh token, or a local import. The terminal dashboard also supports authorization and masked token entry.
-2. **Refresh quotas** — Check each account's remaining quota and reset time before choosing one.
-3. **Switch accounts** — Save your work in Antigravity, then select Switch. Switching may close and reopen the client. Confirm the active account in Antigravity afterward.
-4. **Set your preferences** — In Settings, choose your language, theme and quick-dashboard display. Enable smart switching if you want automatic backup selection; it is off by default.
+1. Add an email under Accounts or use an existing record.
+2. Choose Open official sign-in. A matching Chrome profile on Windows starts the official agy flow. Verify the Google email and enter any code only in the agy console.
+3. Check the active account in Antigravity. CLI and App sessions may differ.
+4. Choose Check CLI usage. Results without a confirmed email stay in the session view.
 
 From 4.10.1, **Settings → Experimental Features** offers **Chinese interface** for standalone Antigravity App on Windows and macOS. [Scope and compatibility](docs/app-experiments.md)
 
@@ -118,44 +110,30 @@ From 4.10.1, **Settings → Experimental Features** offers **Chinese interface**
 | Compare five-hour and weekly quotas | Accounts; choose the quota window and list or card view |
 | Estimate what a quota is worth | Accounts; enable quota value in Settings to see consumed and remaining value in USD/CNY with token equivalents ([details](docs/quota-valuation.md)) |
 | Set account remarks or change account order | Accounts; edit a remark or drag an account into position |
-| Export or restore accounts | Accounts; use the trailing Export action for one account or a selection, then restore JSON through Add account ([details](docs/account-scopes.md)) |
-| Retry an unknown account plan | Accounts > Unknown; refresh quota to retry plan detection |
 | Configure a network proxy | Settings > General Preferences > Network proxy; follows system settings by default, changes apply automatically ([routing](docs/account-scopes.md#network-routing)) |
 | Check quotas and switch without the main window | macOS menu bar, or Windows/Linux tray dashboard |
 | Choose which model families the quick dashboard shows | Settings; Gemini, Claude/GPT, or both |
 | Show reset countdowns | Settings; on hover, always visible, or hidden |
-| Configure automatic switching | Settings; choose switch timing, account selection order, thresholds and backup candidates |
-
-Smart switching has two separate choices: **when to switch** (wait for inactivity or act at the threshold), and **which account to choose** (priority order or round robin). Reorder backup candidates to suit your workflow. The background scheduler runs in the desktop app; CLI settings change the same policy but do not start a scheduler.
-
 ## Terminal use
 
-Run `agy-switch` without arguments for the interactive dashboard. Use ↑/↓ or Tab to select, Enter/→ to open, and Esc/← to return. The settings editor uses Space to select candidates and Shift+↑/↓ to reorder them.
-
 ```sh
-agy-switch                       # interactive dashboard
-agy-switch accounts list         # saved accounts
-agy-switch quota                 # cached quota for the selected account
-agy-switch stats                 # local usage and estimated cost
-agy-switch refresh               # fetch current quotas
+agy-switch accounts list
+agy-switch quota user@example.com
+agy-switch refresh --json
 agy-switch switch user@example.com
-agy-switch policy show --json    # switching policy
-agy-switch update check          # check for a newer release
 ```
 
-Use the console executable as `.\agy-switch.exe` in PowerShell. Read commands use local caches; use `refresh` for current quotas. JSON output, policy editing, sorting commands and exit codes are covered in the [CLI guide](docs/cli.md).
-
-`agy-switch` manages accounts. Google's `agy` runs Antigravity tasks. A switch also synchronizes an initialized native `agy` session; start a new invocation afterward because an existing task may retain its previous credentials.
+See the [CLI guide](docs/cli.md) for command semantics.
 
 ## Quotas, costs and updates
 
 ### Quota readings
 
-They are the remaining quota reported for each account and window. The quick dashboard's aggregate is an equal-weight average of valid account readings, with an available-account count; it is not a combined token balance. Missing or stale readings are shown as unknown. By default, bars are green above 60%, yellow from 20–60%, and red below 20%.
+Recorded quotas are observations. Check again when the estimated reset time arrives.
 
 A reported Gemini 4 Argon weekly pool or Gemini 4 Carbon pool stays separate from shared Gemini quota. Visibility depends on what the account API reports. [Data sources and limits](docs/quota-pools.md)
 
-Quota readings come from Antigravity's internal quota APIs. Google has said that third-party software calling these APIs with a user's credentials can get the account suspended. From 4.10.19, automatic quota refresh is off by default: quotas are queried only when you refresh them, and adding or importing an account does not query its quota. Low-quota switching needs automatic refresh to monitor quota. You can turn it on in Settings → Quota & Models, at your own risk.
+Usage checks call the official agy usage --json for the current session only.
 
 ### Cost estimates
 
@@ -167,7 +145,7 @@ The homepage scans local records every minute while visible and when returning t
 
 ### Running tasks
 
-Save your work before switching. Tasks already in progress stay with their original session. Smart switching reads live task state and waits when it cannot confirm idle, but cannot prevent new work from starting afterward or migrate a running task. If a switch fails, inspect the client before retrying because credentials may have been partially updated. [Switching behavior](docs/low-quota-switching.md)
+Switch never closes tasks or signs the client out. Running work may keep its previous session.
 
 ### Updates
 
@@ -182,7 +160,7 @@ The CLI checks for updates but does not install them. [Update behavior by platfo
 
 ### Local data
 
-Accounts and preferences are stored in `~/.antigravity_tools`. Set `ABV_DATA_DIR` to use another location, and use the same value for the app and CLI. Credentials are sensitive local files. Usage is read from local Antigravity databases and archives; conversation content is not uploaded. Google authorization and quota requests, pricing synchronization and update checks use the network. The project does not operate a credential relay.
+Data lives in ~/.antigravity_tools by default. ABV_DATA_DIR overrides this location. Secure historical records as they can contain credentials.
 
 ## Further reading and development
 

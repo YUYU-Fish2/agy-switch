@@ -69,7 +69,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         "refresh_curr",
         texts.refresh_saved,
-        current.is_some_and(|account| modules::menu_bar_projection::switchable_account(account, now)),
+        true,
         None::<&str>,
     )?)?;
     menu.append(&MenuItem::with_id(
@@ -143,36 +143,16 @@ pub fn create_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                     let Ok(snapshot) = modules::account_dashboard::snapshot() else { return; };
                     let Some(next) = modules::menu_bar_projection::next_switchable_account(&snapshot, chrono::Utc::now().timestamp()) else { return; };
                     let next_id = next.id.clone();
-                    match crate::commands::switch_account(
-                        app.clone(),
-                        next_id.clone(),
-                        None,
-                    )
-                    .await
-                    {
-                        Ok(()) => {
-                            let _ = app.emit("tray://account-switched", next_id);
-                        }
-                        Err(error) => {
-                            let _ = app.emit("menubar://error", error);
-                        }
+                    if let Err(error) = crate::commands::switch_account(next_id, None).await {
+                        let _ = app.emit("menubar://error", error);
                     }
                 });
             }
             "refresh_curr" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let selected = modules::account_dashboard::snapshot().ok().and_then(|snapshot| snapshot.accounts.into_iter()
-                        .find(|account| Some(&account.id) == snapshot.current_account_id.as_ref()
-                            && modules::menu_bar_projection::switchable_account(account, chrono::Utc::now().timestamp())));
-                    if let Some(account) = selected {
-                        if let Err(error) =
-                            crate::commands::fetch_account_quota(app.clone(), account.id).await
-                        {
-                            modules::logger::log_warn(&format!("Tray refresh failed: {error}"));
-                            let _ = app.emit("menubar://error", error.to_string());
-                        }
-                        let _ = app.emit("accounts://refreshed", ());
+                    if let Err(error) = crate::commands::query_official_usage(app.clone()).await {
+                        let _ = app.emit("menubar://error", error);
                     }
                 });
             }

@@ -9,7 +9,7 @@ mod workflows;
 use output::{AccountView, Snapshot};
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "agy-switch - Antigravity account management CLI\n\nUsage:\n  agy-switch                         Interactive dashboard / menu (TUI)\n  agy-switch accounts list [--json]\n  agy-switch current [--target app|ide] [--json]\n  agy-switch quota [ACCOUNT_ID|EMAIL] [--json]\n  agy-switch switch [ACCOUNT_ID|EMAIL] [--target app|ide|agy] [--json]\n  agy-switch stats [--json]\n  agy-switch refresh [ACCOUNT_ID|EMAIL] [--json]\n  agy-switch policy show [--json]\n  agy-switch policy set [OPTIONS] [--json]\n    --enabled true|false --mode wait|stop --strategy priority|round-robin\n    --reserve 1..98 --minimum 2..100 --model all|gemini|claude|MODEL_ID\n    --target app|app-cli|ide|vscode --candidates ID|EMAIL...\n    --clear-candidates\n  agy-switch policy order [ID|EMAIL...] [--json]\n  agy-switch accounts order [ID|EMAIL...] [--json]\n  agy-switch update check [--json]\n  agy-switch experiments show [--json]\n  agy-switch experiments translation on|off [--json]\n  agy-switch experiments run          Maintain App translation in foreground\n  agy-switch --help\n  agy-switch --version\n\nRead commands use local cached data only and never open the GUI or refresh tokens.\n'current' is agy-switch's recorded account, not a live credential-store check.\n'switch' may refresh tokens, close/restart Antigravity, and update credentials.\nDefault target 'app' synchronizes APP credentials and an initialized agy session.\nIDE switches leave App and agy credentials unchanged.\nTarget 'agy' switches the shared App+agy login without closing or restarting any client; a running App keeps its session until it restarts.\nPolicy edits configure the desktop scheduler; they do not start a CLI daemon.\nUpdate checks contact GitHub but never download or install.\nExperimental translation affects only Antigravity App on Windows/macOS.\nKeep Switch desktop or experiments run active; injection never changes App files.\nOrdering requires every account (or selected candidate) exactly once.\nAccounts can be managed interactively via TUI or through the GUI. ABV_DATA_DIR overrides the data directory.\n";
+const HELP: &str = "agy-switch - Antigravity account management CLI\n\nUsage:\n  agy-switch                         Interactive dashboard / menu (TUI)\n  agy-switch accounts list [--json]\n  agy-switch current [--target app|ide] [--json]\n  agy-switch quota [ACCOUNT_ID|EMAIL] [--json]\n  agy-switch switch [ACCOUNT_ID|EMAIL] [--target app|ide|agy] [--json]\n  agy-switch stats [--json]\n  agy-switch refresh [--json]\n  agy-switch policy show [--json]\n  agy-switch policy set [OPTIONS] [--json]\n    --enabled false --mode wait|stop --strategy priority|round-robin\n    --reserve 1..98 --minimum 2..100 --model all|gemini|claude|MODEL_ID\n    --target app|app-cli|ide|vscode --candidates ID|EMAIL...\n    --clear-candidates\n  agy-switch policy order [ID|EMAIL...] [--json]\n  agy-switch accounts order [ID|EMAIL...] [--json]\n  agy-switch update check [--json]\n  agy-switch experiments show [--json]\n  agy-switch experiments translation on|off [--json]\n  agy-switch experiments run          Maintain App translation in foreground\n  agy-switch --help\n  agy-switch --version\n\nRead commands use local cached data only and never open the GUI or refresh tokens.\n'current' is agy-switch's recorded account, not a live credential-store check.\n'switch' requests official sign-in. The account remains unverified.\n'refresh' checks only the current CLI session via agy usage --json.\nAutomatic switching is disabled, including existing policies.\nUpdate checks contact GitHub but never download or install.\nExperimental translation affects only Antigravity App on Windows/macOS.\nKeep Switch desktop or experiments run active; injection never changes App files.\nOrdering requires every account (or selected candidate) exactly once.\nAccounts can be managed interactively via TUI or through the GUI. ABV_DATA_DIR overrides the data directory.\n";
 
 #[derive(Debug, PartialEq)]
 enum Command {
@@ -164,6 +164,10 @@ pub fn run_if_requested() -> Option<i32> {
 /// Console entry point: always selects CLI mode, even if the executable is renamed.
 pub fn run() -> i32 {
     let args: Vec<_> = std::env::args_os().collect();
+    #[cfg(windows)]
+    if args.len() == 4 && args[1] == "--official-session" && (args[3] == "app" || args[3] == "agy") {
+        return crate::modules::chrome_profiles::console(args[2].to_str().unwrap_or_default(), args[3] == "app");
+    }
     let json = args.iter().any(|arg| arg == "--json");
     let interactive = is_tty() && !json;
     let strings: std::result::Result<Vec<String>, _> = args
@@ -226,6 +230,15 @@ fn execute(command: Command, json: bool) -> Result<String> {
         Command::ExperimentsShow => return experiments::show(&data_dir()?, json),
         Command::TranslationSet(enabled) => return experiments::set(&data_dir()?, enabled, json),
         Command::ExperimentsRun => return experiments::run_foreground(&data_dir()?, picker::Lang::current(&data_dir()?)),
+        Command::Refresh(selector) => {
+            if selector.is_some() {
+                return Err(CliError::data("Only current CLI usage is supported. Run agy-switch refresh without an account."));
+            }
+            let runtime = tokio::runtime::Runtime::new().map_err(|_| CliError::data("Runtime unavailable."))?;
+            let usage = runtime.block_on(crate::modules::official::usage())
+                .map_err(|_| CliError::data("Official CLI usage unavailable. Check agy sign-in and version."))?;
+            return Ok(if json { serde_json::json!(usage).to_string() } else { usage.summary() });
+        }
         Command::PolicyShow => return settings::show_policy(&data_dir()?, json),
         Command::PolicySet(patch) => return settings::set_policy(&data_dir()?, patch, json),
         Command::PolicyOrder(selectors) => return settings::order_policy(&data_dir()?, &selectors, json),
@@ -278,29 +291,13 @@ fn execute(command: Command, json: bool) -> Result<String> {
         }
         Command::Switch { selector, target } => {
             let account = snapshot.select(&selector)?;
-            let runtime = tokio::runtime::Runtime::new()
-                .map_err(|_| CliError::data("Could not start the account-switch runtime."))?;
-            let target_ide = match target.as_str() {
-                "ide" => Some("ide"),
-                "agy" => Some("shared_credentials"),
-                _ => Some("app"),
-            };
-            check_cli_switch_target(target_ide).map_err(|error| switch_error(&error))?;
-            runtime
-                .block_on(crate::modules::account::switch_account(
-                    &account.id,
-                    target_ide,
-                    &HeadlessIntegration,
-                ))
+            let outcome = crate::modules::official::begin_login(&account.id, Some(&target))
                 .map_err(|error| switch_error(&error))?;
             Ok(if json {
-                serde_json::json!({"schema_version": 1, "switched": true, "account_id": account.id, "email": account.email, "target": target}).to_string()
+                serde_json::json!({"schema_version": 1, "switched": false, "status": outcome,
+                    "account_id": account.id, "email": account.email, "target": target}).to_string()
             } else {
-                format!(
-                    "Switched {} (target: {}). Start a new agy command to use the updated session.",
-                    output::terminal_text(&account.email),
-                    target
-                )
+                format!("Confirm {} in the official client. Sign-in remains unverified.", output::terminal_text(&account.email))
             })
         }
         Command::Stats => {
@@ -311,53 +308,6 @@ fn execute(command: Command, json: bool) -> Result<String> {
             } else {
                 picker::format_token_stats_human(&summary, picker::Lang::current(&data_dir()?))
             })
-        }
-        Command::Refresh(selector) => {
-            let runtime = tokio::runtime::Runtime::new()
-                .map_err(|_| CliError::data("Could not start async runtime for quota refresh."))?;
-            match selector {
-                Some(sel) => {
-                    let account_view = snapshot.select(&sel)?;
-                    let mut account = crate::modules::account::load_account(&account_view.id)
-                        .map_err(|_| CliError::missing())?;
-                    let quota = runtime
-                        .block_on(crate::modules::account::fetch_quota_with_retry(&mut account))
-                        .map_err(|_| CliError::data("Failed to refresh quota from Google API."))?;
-                    let _ = crate::modules::account::update_account_quota(&account.id, quota.clone());
-                    Ok(if json {
-                        serde_json::json!({
-                            "schema_version": 1,
-                            "account_id": account.id,
-                            "email": account.email,
-                            "refreshed": true,
-                            "quota": quota
-                        })
-                        .to_string()
-                    } else {
-                        format!("Refreshed quota for {}.", output::terminal_text(&account.email))
-                    })
-                }
-                None => {
-                    let stats = runtime
-                        .block_on(crate::modules::account::refresh_all_quotas_logic())
-                        .map_err(|_| CliError::data("Failed to batch refresh quotas."))?;
-                    Ok(if json {
-                        serde_json::json!({
-                            "schema_version": 1,
-                            "total": stats.total,
-                            "success": stats.success,
-                            "failed": stats.failed,
-                            "details": stats.details
-                        })
-                        .to_string()
-                    } else {
-                        format!(
-                            "Batch quota refresh complete: {} succeeded, {} failed (total: {}).",
-                            stats.success, stats.failed, stats.total
-                        )
-                    })
-                }
-            }
         }
         Command::InteractiveDashboard => {
             picker::run_interactive_dashboard(&data_dir()?)?;
@@ -372,24 +322,9 @@ fn execute(command: Command, json: bool) -> Result<String> {
                 Some(acc) => acc,
                 None => return Ok(String::new()),
             };
-            let runtime = tokio::runtime::Runtime::new()
-                .map_err(|_| CliError::data("Could not start the account-switch runtime."))?;
-            let target_ide = match target.as_str() {
-                "ide" => Some("ide"),
-                _ => Some("app"),
-            };
-            runtime
-                .block_on(crate::modules::account::switch_account(
-                    &selected_account.id,
-                    target_ide,
-                    &HeadlessIntegration,
-                ))
+            crate::modules::official::begin_login(&selected_account.id, Some(&target))
                 .map_err(|error| switch_error(&error))?;
-            Ok(format!(
-                "Switched {} (target: {}). Start a new agy command to use the updated session.",
-                output::terminal_text(&selected_account.email),
-                target
-            ))
+            Ok(format!("Confirm {} in the official client. Sign-in remains unverified.", output::terminal_text(&selected_account.email)))
         }
         _ => unreachable!(),
     }
@@ -397,11 +332,8 @@ fn execute(command: Command, json: bool) -> Result<String> {
 
 // Never forward server responses, credentials, or untrusted filenames to the terminal.
 fn switch_error(error: &str) -> CliError {
-    if error.contains("cli_app_installation_required") {
-        #[cfg(target_os = "linux")]
-        return CliError::data("Install Antigravity App or initialize the native agy session before switching accounts.");
-        #[cfg(not(target_os = "linux"))]
-        return CliError::data("Cannot find Antigravity APP. Set its executable path in Settings; CLI-only file synchronization is not supported.");
+    if error.starts_with("chrome_") || error == "cli_profile_required" {
+        return CliError::data("Check the Chrome profile under Edit Remark and verify the official agy installation.");
     }
     if error.contains("another_account_switch_in_progress") {
         return CliError {
@@ -409,70 +341,7 @@ fn switch_error(error: &str) -> CliError {
             message: "Another account switch is in progress. Wait and retry.",
         };
     }
-    if error.contains("No initialized native agy")
-        || error.contains("No initialized agy")
-        || error.contains("not initialized")
-    {
-        return CliError::data(
-            "The native agy session is not initialized. Log in with agy first, then retry.",
-        );
-    }
-    if error.contains("APP") && (error.contains("updated") || error.contains("recovery failed")) {
-        return CliError::data("The switch may be partially applied. Check the active accounts in Antigravity and agy before retrying.");
-    }
-    CliError::data("Account switch failed; credentials may be partially updated. Check Antigravity and agy. Use the agy-switch GUI to diagnose or sign in again.")
-}
-
-fn ensure_cli_switch_target(
-    target: Option<&str>,
-    app_available: bool,
-) -> std::result::Result<(), String> {
-    if matches!(target, None | Some("app" | "all" | "agy" | "app_cli")) && !app_available {
-        return Err("cli_app_installation_required".into());
-    }
-    Ok(())
-}
-
-fn check_cli_switch_target(target: Option<&str>) -> std::result::Result<(), String> {
-    check_cli_switch_target_with(target, || {
-        if crate::modules::process::get_antigravity_executable_path(None).is_some() { return true; }
-        // Preserve Linux's initialized native agy + Secret Service path.
-        #[cfg(target_os = "linux")]
-        if let Some(home) = dirs::home_dir() {
-            return crate::modules::cli_credentials::session_path(&home).ok().flatten().is_some();
-        }
-        false
-    })
-}
-
-fn check_cli_switch_target_with(target: Option<&str>, discover_app: impl FnOnce() -> bool) -> std::result::Result<(), String> {
-    ensure_cli_switch_target(target, discover_app())
-}
-
-pub(crate) struct HeadlessIntegration;
-impl crate::modules::integration::SystemIntegration for HeadlessIntegration {
-    async fn on_account_switch(
-        &self,
-        account: &crate::models::Account,
-        target_ide: Option<&str>,
-    ) -> std::result::Result<(), String> {
-        let account = account.clone();
-        let target = target_ide.map(str::to_owned);
-        tokio::task::spawn_blocking(move || {
-            check_cli_switch_target(target.as_deref())?;
-            crate::modules::integration::DesktopIntegration::switch_sync(
-                &HeadlessIntegration,
-                &account,
-                target.as_deref(),
-            )
-        })
-        .await
-        .map_err(|_| "Account switch worker failed.".to_string())?
-    }
-    fn start_application(&self, target_ide: Option<&str>) -> std::result::Result<(), String> {
-        crate::modules::process::start_antigravity_detached(target_ide)
-    }
-    fn update_tray(&self) {}
+    CliError::data("Cannot open official sign-in. Check the client installation and target account.")
 }
 
 pub(crate) use switch_lock::SwitchLock;
@@ -497,8 +366,9 @@ mod tests {
         assert!(parse(&args(&["switch", "--target", "agy"]), true).is_err());
     }
     #[test]
-    fn agy_target_needs_no_app() {
-        assert!(ensure_cli_switch_target(Some("shared_credentials"), false).is_ok());
+    fn switch_errors_are_pending_or_failed_and_never_claim_a_credential_write() {
+        assert!(!switch_error("unknown").message.contains("partially updated"));
+        assert_eq!(switch_error("another_account_switch_in_progress").code, 5);
     }
     #[test]
     fn parses_commands_and_json() {
@@ -573,15 +443,9 @@ mod tests {
         assert_eq!(parse_test(&["experiments", "run"]).unwrap(), (Command::ExperimentsRun, false));
     }
     #[test]
-    fn missing_app_cannot_fall_back_to_file_only_switch() {
-        assert!(ensure_cli_switch_target(None, false).is_err());
-        assert!(ensure_cli_switch_target(None, true).is_ok());
-        assert!(ensure_cli_switch_target(Some("ide"), false).is_ok());
-        for target in [None, Some("app"), Some("all"), Some("agy"), Some("app_cli")] {
-            let called = std::cell::Cell::new(false);
-            assert!(check_cli_switch_target_with(target, || { called.set(true); false }).is_err());
-            assert!(called.get(), "explicit targets must still discover the installed App");
-            assert!(check_cli_switch_target_with(target, || true).is_ok());
+    fn explicit_targets_do_not_include_direct_credential_writes() {
+        for target in ["all", "shared_credentials", "vscode"] {
+            assert!(parse_test(&["switch", "A", "--target", target]).is_err());
         }
     }
     #[test]

@@ -35,13 +35,6 @@ impl From<reqwest::Error> for AppError {
     }
 }
 
-impl From<rquest::Error> for AppError {
-    fn from(err: rquest::Error) -> Self {
-        let status = err.status().map(|s| s.as_u16());
-        AppError::Network(err.to_string(), status)
-    }
-}
-
 // Implement Serialize so it can be used as a return value for Tauri commands
 impl Serialize for AppError {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>

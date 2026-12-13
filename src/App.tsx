@@ -14,7 +14,6 @@ import { useTranslation } from 'react-i18next';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from './utils/env';
 import UpdateDialog from './components/updater/UpdateDialog';
-import QuotaRefreshNotice from './components/settings/QuotaRefreshNotice';
 import { useUpdateStore } from './stores/useUpdateStore';
 import { installMainWindowPresentation } from './utils/mainWindowPresentation';
 
@@ -126,7 +125,6 @@ function App() {
       <ThemeManager />
       <RouterProvider router={router} />
       <UpdateDialog />
-      {window.location.pathname !== '/menubar' && <QuotaRefreshNotice />}
     </>
   );
 }

@@ -1,6 +1,5 @@
 use once_cell::sync::Lazy;
-use rquest::Client;
-use rquest_util::Emulation;
+use reqwest::Client;
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -27,12 +26,9 @@ fn get(kind: u8) -> Result<Client, String> {
             return Ok(client.clone());
         }
     }
-    let mut builder =
+    let builder =
         Client::builder().timeout(Duration::from_secs(if kind == 2 { 60 } else { 15 }));
-    if kind == 0 {
-        builder = builder.emulation(Emulation::Chrome123);
-    }
-    let client = super::proxy::configure_rquest(builder, &super::proxy::resolve()?)?
+    let client = super::proxy::configure_reqwest(builder)?
         .build()
         .map_err(|_| "Cannot initialize the HTTP client. Check proxy settings.")?;
     clients.insert(kind, (Instant::now(), client.clone()));
