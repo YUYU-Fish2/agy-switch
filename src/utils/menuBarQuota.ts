@@ -2,9 +2,12 @@ import type { Account, QuotaData, ModelQuota } from "../types/account";
 import { quotaPoolKind, type QuotaPoolKind } from './accountDashboard';
 
 /** Shared by account cards and tables; preserve dedicated and future pool names. */
-export function weeklyQuotaItems(quota?: QuotaData) {
+export function groupQuotaItems(quota: QuotaData | undefined, window: '5h' | 'weekly' = '5h') {
+  // The official CLI reports pools without per-model data. Keep original
+  // per-model rows for caches that have them.
+  if (window === '5h' && quota?.models?.length) return [];
   return (quota?.quota_groups || []).flatMap(group => group.buckets
-    .filter(b => b.window.trim().toLowerCase() === 'weekly' || b.bucket_id.toLowerCase().endsWith('-weekly'))
+    .filter(b => (b.window.trim().toLowerCase() || b.bucket_id.split('-').pop()?.toLowerCase()) === window)
     .map(b => {
       const kind = quotaPoolKind(b.bucket_id, group.display_name);
       return { id: `${group.display_name}-${b.bucket_id}`, bucketId: b.bucket_id, title: kind === 'argon' ? 'Gemini 4 Argon' : kind === 'carbon' ? 'Gemini 4 Carbon' : kind === 'gemini' ? 'Gemini' : kind === 'other' ? 'Claude / GPT' : group.display_name || b.display_name || b.bucket_id,

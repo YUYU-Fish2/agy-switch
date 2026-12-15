@@ -16,7 +16,7 @@ const source = ts.transpileModule(
 ).outputText.replaceAll("'./accountDashboard'", JSON.stringify(`data:text/javascript;base64,${Buffer.from(dependency).toString('base64')}`));
 const {
   compactQuotaGroups,
-  weeklyQuotaItems,
+  groupQuotaItems,
   observedPercentage,
   observedModelPercentage,
   effectiveModelQuota,
@@ -94,11 +94,17 @@ test('unavailable 5h data never borrows weekly and Argon stays explicitly weekly
 });
 test('account weekly labels and knownness preserve a dedicated Argon pool', () => {
   const q={quota_groups:[{display_name:'Gemini 4 Argon',buckets:[{bucket_id:'gemini-argon-wtu-weekly',window:'weekly',remaining_fraction:0,remaining_fraction_known:false,reset_time:''}]}]};
-  assert.equal(weeklyQuotaItems(q)[0].title,'Gemini 4 Argon');
-  assert.equal(weeklyQuotaItems(q)[0].shared,false);
-  assert.equal(weeklyQuotaItems(q)[0].percentage,null);
+  assert.equal(groupQuotaItems(q,'weekly')[0].title,'Gemini 4 Argon');
+  assert.equal(groupQuotaItems(q,'weekly')[0].shared,false);
+  assert.equal(groupQuotaItems(q,'weekly')[0].percentage,null);
   q.quota_groups[0].buckets[0].remaining_fraction_known=true;
-  assert.equal(weeklyQuotaItems(q)[0].percentage,0);
+  assert.equal(groupQuotaItems(q,'weekly')[0].percentage,0);
+  assert.deepEqual(groupQuotaItems(q,'5h'),[]);
+  const session = { models: [], quota_groups: [{ display_name:'Gemini', buckets:[
+    {bucket_id:'gemini-5h',window:'5h',remaining_fraction:.65,remaining_fraction_known:true,reset_time:'2099-01-01T00:00:00Z'}
+  ]}] };
+  assert.equal(groupQuotaItems(session,'5h')[0].percentage,65);
+  assert.deepEqual(groupQuotaItems(session,'weekly'),[]);
 });
 test('unknown fused model quota cannot expose an old percentage', () => {
   assert.equal(observedModelPercentage({name:'gemini-4-argon-high',percentage:100,percentage_known:false,reset_time:''}),null);

@@ -22,7 +22,9 @@
 .mb-eyebrow { font-size: 14px; font-weight: 600; letter-spacing: .1px; color: var(--mb-text); }
 .mb-header h1 { font-size: 22px; font-weight: 650; letter-spacing: -.7px; margin: 1px 0 0; }
 .mb-header-actions { display: flex; gap: 4px; }
-.mb-header-actions button { padding: 5px; display: flex; }
+.mb-header-actions button { padding: 5px; display: flex; align-items: center; }
+.mb-refresh-label { margin-left: 5px; font-size: 11px; }
+@media (max-width: 359px) { .mb-refresh-label { display: none; } }
 .mb-usage-overview { flex: none; padding-bottom: 8px; border-bottom: 1px solid var(--mb-line); }
 .mb-usage-summary { display: flex; align-items: center; gap: 20px; }
 .mb-usage-chart { width: 72px; flex: none; text-align: center; }
@@ -58,6 +60,9 @@
 .mb-account-row { position: relative; height: 80px; box-sizing: border-box; padding: 6px 0; border-bottom: 1px solid var(--mb-line); margin-bottom: 6px; }
 .mb-account-row:last-child { margin-bottom: 0; }
 .mb-account-identity { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mb-checked { flex: none; margin-left: auto; color: var(--mb-muted); font-size: 10px; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mb-checked.previous, .mb-mini.previous strong { color: var(--mb-muted); }
+.mb-mini.previous .mb-meter > span { background: var(--mb-muted); opacity: .7; }
 .mb-account-label { display: flex; flex-direction: column; gap: 0; align-items: flex-start; min-width: 0; padding: 1px 0; text-align: left; }
 .mb-account-label > span { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .mb-account-label > .mb-account-name { display: flex; align-items: center; gap: 5px; overflow: visible; }

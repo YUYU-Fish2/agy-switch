@@ -297,8 +297,7 @@ fn parse(bytes: &[u8], now: i64) -> Result<(Option<String>, Usage), String> {
     ))
 }
 
-// Only known windows can be represented in the existing account cache. Absolute
-// amounts, unrecognized windows and anonymous responses remain session-only.
+// Only known windows with a reset time can be represented in the account cache.
 fn snapshot(usage: &Usage) -> Option<QuotaData> {
     let mut groups: BTreeMap<String, Vec<QuotaBucket>> = BTreeMap::new();
     for r in &usage.rows {
@@ -342,11 +341,11 @@ fn snapshot(usage: &Usage) -> Option<QuotaData> {
     );
     Some(q)
 }
-async fn read_cli() -> Result<Vec<u8>, String> {
+async fn read_cli(args: [&str; 2], limit: u64) -> Result<Vec<u8>, String> {
     let exe = executable()?;
     let mut cmd = tokio::process::Command::new(&exe);
     cmd.current_dir(exe.parent().ok_or(UNAVAILABLE)?);
-    cmd.args(["usage", "--json"])
+    cmd.args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -359,14 +358,35 @@ async fn read_cli() -> Result<Vec<u8>, String> {
         .stdout
         .take()
         .ok_or(UNAVAILABLE)?
-        .take(LIMIT + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .await
         .map_err(|_| UNAVAILABLE)?;
-    if bytes.len() as u64 > LIMIT || !child.wait().await.map_err(|_| UNAVAILABLE)?.success() {
+    if bytes.len() as u64 > limit || !child.wait().await.map_err(|_| UNAVAILABLE)?.success() {
         return Err(UNAVAILABLE.into());
     }
     Ok(bytes)
+}
+
+// Only the explicit identity line from the official CLI is evidence. Never
+// extract an address from diagnostics, a login hint, or a conversation.
+fn signed_in_email(bytes: &[u8]) -> Option<String> {
+    let line = std::str::from_utf8(bytes).ok()?.trim();
+    let email = line
+        .strip_prefix("Signed in as ")?
+        .strip_suffix(" (Google OAuth).")?;
+    valid_email(email).then(|| email.to_ascii_lowercase())
+}
+
+async fn cli_identity() -> Option<String> {
+    let bytes = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        read_cli(["login", "--status"], 4096),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    signed_in_email(&bytes)
 }
 fn generation(root: &std::path::Path) -> Result<Vec<u8>, String> {
     match std::fs::read(root.join("login-generation")) {
@@ -376,27 +396,51 @@ fn generation(root: &std::path::Path) -> Result<Vec<u8>, String> {
     }
 }
 async fn query() -> Result<Usage, String> {
-    query_at(
+    query_with_identity(
         &account::get_data_dir()?,
-        read_cli(),
+        read_cli(["usage", "--json"], LIMIT),
         std::time::Duration::from_secs(15),
+        cli_identity,
     )
     .await
 }
 
-async fn query_at(
+async fn query_with_identity<F: std::future::Future<Output = Option<String>>>(
     root: &std::path::Path,
     output: impl std::future::Future<Output = Result<Vec<u8>, String>>,
     timeout: std::time::Duration,
+    mut identity: impl FnMut() -> F,
 ) -> Result<Usage, String> {
-    let before = generation(root)?;
+    let before = {
+        let _guard = crate::cli::SwitchLock::acquire(root)?;
+        generation(root)?
+    };
+    let initial = identity().await;
+    if generation(root)? != before {
+        return Err("official_usage_stale".into());
+    }
     let bytes = tokio::time::timeout(timeout, output)
         .await
         .map_err(|_| UNAVAILABLE)??;
     if bytes.len() as u64 > LIMIT {
         return Err(INVALID.into());
     }
-    let (email, mut usage) = parse(&bytes, chrono::Utc::now().timestamp())?;
+    let (reported, mut usage) = parse(&bytes, chrono::Utc::now().timestamp())?;
+    let email = if let Some(initial) = initial {
+        if reported
+            .as_ref()
+            .is_some_and(|e| !initial.eq_ignore_ascii_case(e))
+        {
+            return Err("official_usage_stale".into());
+        }
+        match identity().await {
+            Some(end) if initial.eq_ignore_ascii_case(&end) => Some(initial),
+            Some(_) => return Err("official_usage_stale".into()),
+            None => None,
+        }
+    } else {
+        reported
+    };
     let _guard = crate::cli::SwitchLock::acquire(root)?;
     if generation(root)? != before {
         return Err("official_usage_stale".into());
@@ -416,6 +460,8 @@ async fn query_at(
         return Ok(usage);
     };
     if row.disabled
+        || row.validation_blocked
+        || row.quota.as_ref().is_some_and(|q| q.is_forbidden)
         || row.read_status != "loaded"
         || index
             .accounts
@@ -443,7 +489,16 @@ async fn query_at(
             .as_i64()
             .is_some_and(|t| t >= usage.observed_at)
     {
-        latest["quota"] = serde_json::to_value(quota).map_err(|_| INVALID)?;
+        // Preserve the plan, forwarding rules and other non-observation metadata.
+        // Old model readings cannot share the new grouped observation's timestamp.
+        let mut fresh = serde_json::to_value(quota).map_err(|_| INVALID)?;
+        if latest["quota"].is_object() {
+            for key in ["models", "quota_groups", "last_updated"] {
+                latest["quota"][key] = fresh[key].take();
+            }
+        } else {
+            latest["quota"] = fresh;
+        }
         crate::utils::fs::write_atomic(
             path,
             &serde_json::to_vec_pretty(&latest).map_err(|_| INVALID)?,
@@ -463,6 +518,25 @@ pub async fn usage() -> Result<Usage, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn query_at(
+        root: &std::path::Path,
+        output: impl std::future::Future<Output = Result<Vec<u8>, String>>,
+        timeout: std::time::Duration,
+    ) -> Result<Usage, String> {
+        query_with_identity(root, output, timeout, || async { None }).await
+    }
+
+    #[test]
+    fn status_requires_an_unambiguous_google_identity() {
+        assert_eq!(
+            signed_in_email(b"Signed in as B@example.invalid (Google OAuth).\r\n").as_deref(),
+            Some("b@example.invalid")
+        );
+        for line in ["", "Sign in as b@example.invalid", "Signed in as B@example.invalid (API key).",
+            "Signed in as B@example.invalid (Google OAuth).\nSigned in as A@example.invalid (Google OAuth)."] {
+            assert_eq!(signed_in_email(line.as_bytes()), None);
+        }
+    }
     #[tokio::test]
     async fn grouped_usage_is_displayed_without_guessing_the_account() {
         let dir = tempfile::tempdir().unwrap();
@@ -535,6 +609,67 @@ mod tests {
         )
         .is_err());
         assert!(parse(b"unknown", 1).is_err());
+    }
+
+    #[tokio::test]
+    async fn stable_cli_identity_updates_only_its_own_grouped_quota() {
+        use serde_json::json;
+        use std::{fs, time::Duration};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let row = json!({"id":"B","email":"b@example.invalid","last_used":1,"created_at":1,
+            "quota":{"models":[],"last_updated":1,"subscription_tier":"PRO",
+            "model_forwarding_rules":{"old":"new"}}});
+        let index = json!({"version":"2.0","current_account_id":"A","accounts":[row.clone()]});
+        fs::create_dir(root.join("accounts")).unwrap();
+        fs::write(root.join("accounts.json"), index.to_string()).unwrap();
+        let path = root.join("accounts/B.json");
+        fs::write(&path, row.to_string()).unwrap();
+        let grouped =
+            || async {
+                Ok(json!({"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[
+                {"id":"gemini-5h","remaining_fraction":0,"reset_time":"2099-01-01T00:00:00Z"},
+                {"id":"3p-weekly","remaining_fraction":0.75,"reset_time":"2099-01-02T00:00:00Z"}
+            ]}]}}}).to_string().into_bytes())
+            };
+        let timeout = Duration::from_secs(1);
+        let mut changed = ["b@example.invalid", "a@example.invalid"].into_iter();
+        assert_eq!(
+            query_with_identity(root, grouped(), timeout, || std::future::ready(
+                changed.next().map(String::from)
+            ))
+            .await
+            .unwrap_err(),
+            "official_usage_stale"
+        );
+        let mut lost = Some("b@example.invalid".to_string());
+        assert!(
+            query_with_identity(root, grouped(), timeout, || std::future::ready(lost.take()))
+                .await
+                .unwrap()
+                .account_id
+                .is_none()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), row.to_string());
+        let result = query_with_identity(root, grouped(), timeout, || async {
+            signed_in_email(b"Signed in as B@example.invalid (Google OAuth).\n")
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.account_id.as_deref(), Some("B"));
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["quota"]["model_forwarding_rules"]["old"], "new");
+        let view = super::super::account_dashboard::snapshot_in_dir(root).unwrap();
+        let quota = view.accounts[0].quota.as_ref().unwrap();
+        assert_eq!(quota.subscription_tier.as_deref(), Some("PRO"));
+        let groups = quota.groups.as_ref().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].buckets[0].remaining_fraction, Some(0.75));
+        assert_eq!(groups[1].buckets[0].remaining_fraction, Some(0.0));
+        assert_eq!(
+            fs::read_to_string(root.join("accounts.json")).unwrap(),
+            index.to_string()
+        );
     }
 
     #[tokio::test]

@@ -96,7 +96,7 @@ For terminal use only, download the **Linux AMD64 console tarball**. Desktop tra
 1. Add an email under Accounts or use an existing record.
 2. Choose Open official sign-in. A matching Chrome profile on Windows starts the official agy flow. Verify the Google email and enter any code only in the agy console.
 3. Check the active account in Antigravity. CLI and App sessions may differ.
-4. Choose Check CLI usage. Results without a confirmed email stay in the session view.
+4. Choose Check CLI usage or refresh from the tray. A verified unique match updates the five-hour and weekly bars. Repeat after signing in to each account in the official CLI.
 
 Language and theme preferences apply to Switch only. This build ignores the old App translation setting.
 
@@ -133,7 +133,7 @@ Recorded quotas are observations. Check again when the estimated reset time arri
 
 A reported Gemini 4 Argon weekly pool or Gemini 4 Carbon pool stays separate from shared Gemini quota. Visibility depends on what the account API reports. [Data sources and limits](docs/quota-pools.md)
 
-Usage checks call the official agy usage --json for the current session only.
+Checks use agy login --status to verify the current session for agy usage --json. Unmatched results stay in the session view.
 
 ### Cost estimates
 

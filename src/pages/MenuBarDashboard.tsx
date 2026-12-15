@@ -97,7 +97,7 @@ export default function MenuBarDashboard() {
     const id = ++generation.current;
     try {
       const next = await request<MenuBarSnapshot>('get_menu_bar_snapshot');
-      if (mounted.current && id === generation.current) { setSnapshot(next); setNow(Date.now()); setError(''); }
+      if (mounted.current && id === generation.current) { setSnapshot(next); setNow(Date.now()); setError(''); return next; }
     } catch {
       if (mounted.current && id === generation.current) {
         setSnapshot(null);
@@ -150,13 +150,20 @@ export default function MenuBarDashboard() {
   const visible = accounts.slice(visiblePage * capacity, (visiblePage + 1) * capacity);
   const busy = refreshing || Boolean(switching) || lowQuota.busy || lowQuota.status?.phase === 'switching';
   const openPage = (page: string) => { if (isTauri()) void request('open_app_page', { page }); };
+  const refreshLabel = zh ? '查询当前 CLI 额度' : 'Check current CLI usage';
   const refresh = async () => {
     if (operation.current || busy) return;
     operation.current = true; setRefreshing(true); setError('');
     try {
       const result = await queryUsage();
+      if (!mounted.current) return;
+      if (result.account_id) {
+        const next = await reload();
+        const index = next?.accounts.filter(account => !preferences.hide_unavailable || menuBarAccount(account, Date.now()).switchable)
+          .findIndex(account => account.id === result.account_id) ?? -1;
+        if (index >= 0) { setPage(Math.floor(index / capacity)); return; }
+      }
       if (mounted.current) setSession(result);
-      if (result.account_id) await reload();
     } catch { if (mounted.current) setError(zh ? '请检查官方 agy 版本及登录状态' : 'Check your official agy version and sign-in.'); }
     finally { operation.current = false; if (mounted.current) setRefreshing(false); }
   };
@@ -177,13 +184,13 @@ export default function MenuBarDashboard() {
     {session && <UsageDetails usage={session} onClose={() => setSession(null)} />}
     <header className="mb-header">
       <div className="mb-brand">{preferences.show_icons && <img src={logo} alt="" width="24" height="24" />}<div><span className="mb-eyebrow">AntiGravity Switch</span>{detail && <h1>{zh ? '智能切换' : 'Auto-switch'}</h1>}</div></div>
-      <div className="mb-header-actions">{detail && <button aria-label={zh ? '返回总览' : 'Back to overview'} onClick={() => setDetail(null)}><ArrowLeft size={16} /></button>}<button aria-label={zh ? '查询当前 CLI 额度' : 'Check current CLI usage'} disabled={busy || loading} onClick={() => void refresh()}><RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /></button><button aria-label={zh ? '偏好设置' : 'Settings'} onClick={() => openPage('settings')}><Settings size={16} /></button></div>
+      <div className="mb-header-actions">{detail && <button aria-label={zh ? '返回总览' : 'Back to overview'} onClick={() => setDetail(null)}><ArrowLeft size={16} /></button>}<button title={refreshLabel} aria-label={refreshLabel} disabled={busy || loading} onClick={() => void refresh()}><RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /><span className="mb-refresh-label">{zh ? '查当前 CLI 额度' : 'Check CLI usage'}</span></button><button aria-label={zh ? '偏好设置' : 'Settings'} onClick={() => openPage('settings')}><Settings size={16} /></button></div>
     </header>
     {!detail && <UsageOverview usage={usage} zh={zh} currencyMode={config?.quota_valuation?.currency ?? 'usd'} usdToCnyRate={config?.quota_valuation?.usd_to_cny_rate ?? 7.25} />}
     {!detail && preferences.show_aggregate && <section className="mb-overview" aria-label={zh ? '聚合额度' : 'Aggregate quotas'}>
       <div className="mb-overview-heading"><h2>{zh ? '剩余额度' : 'Remaining quota'}</h2><span>{scopeName}  {zh ? '平均剩余' : 'Mean remaining'}</span></div>
       {periods.map(window => { const data = aggregate(window); return <div className="mb-aggregate" key={window}>
-        <div><span>{windowName(window)}</span><span className="mb-availability">{zh ? '可用 ' : 'Available '}{data.usable}/{data.total}</span><span>{zh ? '剩余' : 'Remaining'} <strong>{quotaDisplay(data.remaining)}</strong></span></div><Meter preferences={preferences} value={data.remaining} label={scopeName + ' ' + windowName(window)} />
+        <div><span>{windowName(window)}</span><span className="mb-availability">{data.covered ? (zh ? '可用 ' : 'Available ') + data.usable + '/' + data.total : t('accounts.quota_no_data')}</span><span>{zh ? '剩余' : 'Remaining'} <strong>{quotaDisplay(data.remaining)}</strong></span></div><Meter preferences={preferences} value={data.remaining} label={scopeName + ' ' + windowName(window)} />
       </div>; })}
     </section>}
     {error && <div className="mb-message error" role="alert">{error}{!refreshing && <button onClick={() => void reload()}>{zh ? '重试读取' : 'Retry read'}</button>}</div>}
@@ -193,13 +200,22 @@ export default function MenuBarDashboard() {
         <div className="mb-account-heading"><strong>{zh ? '账号列表' : 'Accounts'}</strong><span>{zh ? accounts.length + ' 个账号' : accounts.length + ' accounts'}{snapshot && (snapshot.current_identity_source === 'unavailable' || (snapshot.current_identity_source === 'running_app' && !snapshot.current_account_id)) && <span role="status">{'  ' + t('tray.identity_unavailable')}</span>}</span></div>
         <div className="mb-accounts">{loading ? <div className="mb-empty"><Loader2 size={18} className="animate-spin" />{zh ? '正在读取' : 'Loading'}</div> : !accounts.length ? <div className="mb-empty">{error ? zh ? '暂无可读取的数据' : 'Data unavailable' : zh ? '添加账号后显示额度' : 'Add accounts to see quotas'}<button onClick={() => openPage('accounts')}>{zh ? '管理账号' : 'Manage accounts'}</button></div> : visible.map(view => {
           const account = view.account; const selected = account.id === snapshot?.current_account_id;
+          const history = periods.some(period => families.some(family => view.windows[period][family].previous !== undefined));
+          const observed = history || periods.some(period => families.some(family => view.windows[period][family].remaining !== null));
+          const checkedAt = observed && account.quota ? new Date(account.quota.last_updated * 1000) : null;
           const current = selected && snapshot?.current_identity_source === 'running_app';
           // Match the native menu: a blank note falls back to the email.
           const note = account.custom_label?.trim() || '';
           const label = note || account.name || account.email.split('@')[0];
           return <article className={'mb-account-row ' + (families.length === 2 ? 'has-families ' : '') + (preferences.show_weekly && preferences.display_scope !== 'other' && view.argonReported ? 'has-argon ' : '') + (current ? 'current ' : selected ? 'selected ' : '') + (account.disabled ? 'disabled ' : '') + (resetTimeDisplay === 'hover' ? 'hover-resets' : resetTimeDisplay === 'always' ? 'always-resets' : '')} key={account.id}>
-            <div className="mb-account-identity"><div className="mb-account-label"><span className="mb-account-name"><span>{(preferences.label_style === 'label_then_email' || preferences.label_style === 'label_only') && note ? note : account.email}</span>{view.argonReported && !account.disabled && <i className="mb-argon-dot" role="img" aria-label={zh ? '可使用 Gemini 4 Argon' : 'Gemini 4 Argon available'} title={zh ? '可使用 Gemini 4 Argon' : 'Gemini 4 Argon available'} />}</span>{families.length === 1 && <small>{preferences.label_style === 'email_only' || preferences.label_style === 'label_only' ? '' : preferences.label_style === 'label_then_email' && note ? account.email : note && note !== account.email ? note : ''}</small>}</div><button className="mb-account-switch" aria-label={(zh ? '切换到 ' : 'Switch to ') + label} title={account.disabled ? zh ? '禁用' : 'Disabled' : selected ? snapshot?.current_identity_source === 'running_app' ? zh ? '运行中的 App 已确认' : 'Verified running app' : zh ? 'Tools 保存的账号' : 'Saved Tools account' : zh ? '切换并重新打开 App' : 'Switch and reopen app'} disabled={current || busy || !view.switchable || lowQuota.readError} onClick={() => void switchAccount(account.id)}>{switching === account.id ? <Loader2 size={12} className="animate-spin" /> : account.disabled ? <Ban size={12} /> : current ? <CheckCircle2 size={12} /> : <ArrowLeftRight size={12} />}{account.disabled ? zh ? '禁用' : 'Disabled' : current ? t('tray.current') : selected ? t('tray.saved') : zh ? '切换' : 'Switch'}</button></div>
-            <>{families.length === 2 && <div className="mb-account-families"><span>Gemini</span><span>Claude / GPT</span></div>}<div className="mb-account-quotas">{periods.map(window => <div className="mb-account-window" key={window}>{families.map(family => { const quota = view.windows[window][family]; const remaining = account.disabled ? 0 : quota.remaining; const reset = account.disabled ? reasonName('disabled') : quota.resets.length > 1 ? zh ? '多组' : 'Multiple' : quota.resets.length ? resetLabel(quota.resets[0]).replace(zh ? ' 后重置' : 'Reset: ', '') : reasonName(quota.reason) || (zh ? '未报告' : 'Unknown'); return <div className={'mb-mini ' + family} key={family}><span className="mb-period" title={(family === 'gemini' ? 'Gemini' : 'Claude / GPT') + ' · ' + windowName(window)}>{windowName(window)}</span><Meter preferences={preferences} disabled={account.disabled} value={remaining} label={label + ' ' + (family === 'gemini' ? 'Gemini' : 'Claude / GPT') + ' ' + windowName(window)} />{resetTimeDisplay !== 'hidden' && <span className="mb-reset-label"><Clock3 size={9} /><span>{reset}</span></span>}<strong>{quotaDisplay(remaining)}</strong></div>; })}</div>)}</div></>
+            <div className="mb-account-identity"><div className="mb-account-label"><span className="mb-account-name"><span>{(preferences.label_style === 'label_then_email' || preferences.label_style === 'label_only') && note ? note : account.email}</span>{view.argonReported && !account.disabled && <i className="mb-argon-dot" role="img" aria-label={zh ? '可使用 Gemini 4 Argon' : 'Gemini 4 Argon available'} title={zh ? '可使用 Gemini 4 Argon' : 'Gemini 4 Argon available'} />}</span>{families.length === 1 && <small>{preferences.label_style === 'email_only' || preferences.label_style === 'label_only' ? '' : preferences.label_style === 'label_then_email' && note ? account.email : note && note !== account.email ? note : ''}</small>}</div>
+              {checkedAt && <time className={'mb-checked' + (history ? ' previous' : '')} dateTime={checkedAt.toISOString()} title={checkedAt.toLocaleString(i18n.language)}>
+                {t(history ? 'accounts.quota_history' : 'accounts.quota_observed', { time: checkedAt.toDateString() === new Date(now).toDateString()
+                  ? checkedAt.toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit', hour12: false })
+                  : checkedAt.toLocaleDateString(i18n.language, { month: 'numeric', day: 'numeric' }) })}
+              </time>}
+              <button className="mb-account-switch" aria-label={(zh ? '切换到 ' : 'Switch to ') + label} title={account.disabled ? zh ? '禁用' : 'Disabled' : selected ? snapshot?.current_identity_source === 'running_app' ? zh ? '运行中的 App 已确认' : 'Verified running app' : zh ? 'Tools 保存的账号' : 'Saved Tools account' : zh ? '切换并重新打开 App' : 'Switch and reopen app'} disabled={current || busy || !view.switchable || lowQuota.readError} onClick={() => void switchAccount(account.id)}>{switching === account.id ? <Loader2 size={12} className="animate-spin" /> : account.disabled ? <Ban size={12} /> : current ? <CheckCircle2 size={12} /> : <ArrowLeftRight size={12} />}{account.disabled ? zh ? '禁用' : 'Disabled' : current ? t('tray.current') : selected ? t('tray.saved') : zh ? '切换' : 'Switch'}</button></div>
+            <>{families.length === 2 && <div className="mb-account-families"><span>Gemini</span><span>Claude / GPT</span></div>}<div className="mb-account-quotas">{periods.map(window => <div className="mb-account-window" key={window}>{families.map(family => { const quota = view.windows[window][family]; const remaining = account.disabled ? 0 : quota.remaining ?? quota.previous ?? null; const reset = account.disabled ? reasonName('disabled') : quota.resets.length > 1 ? zh ? '多组' : 'Multiple' : quota.resets.length ? resetLabel(quota.resets[0]).replace(zh ? ' 后重置' : 'Reset: ', '') : reasonName(quota.reason) || (zh ? '未报告' : 'Unknown'); return <div className={'mb-mini ' + family + (quota.previous !== undefined ? ' previous' : '')} key={family}><span className="mb-period" title={(family === 'gemini' ? 'Gemini' : 'Claude / GPT') + ' · ' + windowName(window)}>{windowName(window)}</span><Meter preferences={preferences} disabled={account.disabled} value={remaining} label={(quota.previous !== undefined ? (zh ? '上次 ' : 'Last ') : '') + label + ' ' + (family === 'gemini' ? 'Gemini' : 'Claude / GPT') + ' ' + windowName(window)} />{resetTimeDisplay !== 'hidden' && <span className="mb-reset-label"><Clock3 size={9} /><span>{reset}</span></span>}<strong>{quotaDisplay(remaining)}</strong></div>; })}</div>)}</div></>
             {preferences.show_weekly && preferences.display_scope !== 'other' && view.argonReported && <div className="mb-argon" title="Gemini 4 Argon">
               <span>Argon · {windowName('weekly')}</span>
               <Meter preferences={preferences} disabled={account.disabled} value={account.disabled ? 0 : view.argonWeekly.remaining} label={label + ' Gemini 4 Argon ' + windowName('weekly')} />

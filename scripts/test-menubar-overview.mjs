@@ -20,6 +20,17 @@ function account(id, gemini = [.8,.6], other = [.4,.2]) {
 let passed=0;
 function test(name,fn){fn();console.log(`PASS ${name}`);passed++;}
 const views = (saved,interval=15) => saved.map(a=>menuBarAccount(a,now,interval));
+test('history stays separate from current averages and ends at the reset',()=>{
+  const saved=account('previous');
+  saved.quota.last_updated-=3600;
+  const view=menuBarAccount(saved,now);
+  assert.equal(view.windows['5h'].gemini.previous,80);
+  assert.equal(view.windows['5h'].gemini.remaining,null);
+  assert.equal(aggregateMenuBar([view],'all','5h').covered,0);
+  assert.equal(menuBarAccount(saved,now+3600000).windows['5h'].gemini.previous,undefined);
+  saved.disabled=true;
+  assert.equal(menuBarAccount(saved,now).windows.weekly.gemini.previous,undefined);
+});
 test('Argon is a separate mean and does not dilute shared Gemini or require five-hour data',()=>{
   const a=account('a',[.8,.9]);
   a.quota.groups.unshift({display_name:'Gemini 4 Argon',buckets:[{bucket_id:'gemini-argon-wtu-weekly',window:'weekly',remaining_fraction:.1,reset_time:new Date(now+86400000).toISOString()}]});

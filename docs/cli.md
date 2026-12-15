@@ -60,7 +60,8 @@ agy target requires a usable Windows profile. A successful launch returns
 handoff. Verify the actual account in the official client.
 
 `current` reports a historical selection. `quota` reads local observations.
-`refresh` invokes only `agy usage --json` and rejects selectors. JSON includes
+`refresh` rejects selectors and calls `agy usage --json` once for the active CLI session.
+It uses `agy login --status` to [verify grouped results](account-scopes.md). JSON includes
 source, observation time, sanitized rows and an optional matched account ID.
 No internal account endpoint is used as a fallback.
 

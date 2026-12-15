@@ -9,7 +9,7 @@ sensitive. The app no longer offers credential import, export or direct switchin
 | --- | --- |
 | Add | Save a local email without authenticating or selecting it. |
 | Open official sign-in | Use the [Windows Chrome flow](windows.md#integrated-chrome-sign-in) when possible. Otherwise open the official App or IDE. Confirm the account there. |
-| Check CLI usage | Run the installed official `agy usage --json` once for the current session. The CLI may contact Google. |
+| Check CLI usage | Check the signed-in CLI identity and run `agy usage --json` once for that session. The CLI may contact Google. |
 | View cached quota | Read saved observations. Missing or expired values remain unknown. |
 | Remove | Delete the local entry. This does not sign out the official client. |
 
@@ -24,11 +24,17 @@ and a newer observation are required to update that account's quota. An interven
 sign-in request invalidates the result. Anonymous values and absolute amounts can
 appear in the session view without changing an account. Reset times are estimates.
 
-For grouped `agy usage --json` output, Switch reads the buckets under
-`command.data.groups` after a successful command. These results describe only
-the current CLI session. Switch ignores the conversation ID and the response
-text and leaves saved accounts unchanged.
+For grouped `agy usage --json` output, Switch reads only quota buckets under
+`command.data.groups`. When the response omits an email, the same explicit
+Google OAuth identity must appear in `agy login --status` before and after
+the query (up to 3 seconds each). A changed identity cancels the result.
+An unconfirmed identity or ambiguous match leaves the result session-only.
+Switch ignores response text, conversation IDs and the saved selection.
 
+Check usage manually while signed in to each account in the official CLI.
+The Windows/Linux tray and Accounts page show the last observation time.
+Older grouped readings are marked as historical until their individual reset
+times. They do not count toward current availability or mean remaining quota.
 
 ## Network routing
 

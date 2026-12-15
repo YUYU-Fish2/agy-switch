@@ -32,3 +32,38 @@ test('manual CLI usage displays anonymous buckets without selecting an account',
     expect(await page.evaluate(() => (window as any).__settingsFixture.calls
         .some((call: any) => call.command === 'switch_account'))).toBe(false);
 });
+
+for (const view of ['grid', 'list']) {
+    test('CLI pools render without model rows in ' + view, async ({ page }) => {
+        await page.addInitScript(setupSettingsFixture, { language: 'zh' });
+        await page.addInitScript(view => {
+            localStorage.setItem('accounts_view_mode', view);
+            localStorage.setItem('accounts_quota_window', '5h');
+            const ipc = (window as any).__TAURI_INTERNALS__;
+            const invoke = ipc.invoke;
+            ipc.invoke = async (command: string, args: unknown) => {
+                if (command !== 'list_accounts') return invoke(command, args);
+                return [{ id: 'fixture', email: 'fixture@example.invalid', protected_models: [], created_at: 1, last_used: 1,
+                    quota: { models: [], last_updated: Math.floor(Date.now() / 1000),
+                        quota_groups: ['gemini', '3p'].map((pool, i) => ({
+                            display_name: i ? 'Claude / GPT' : 'Gemini',
+                            buckets: ['5h', 'weekly'].map(window => ({
+                                bucket_id: pool + '-' + window, window, remaining_fraction_known: true,
+                                remaining_fraction: window === '5h' ? (i ? 0 : .9) : (i ? .7 : .3),
+                                reset_time: new Date(Date.now() + 3600000).toISOString(),
+                            })),
+                        })),
+                    },
+                }];
+            };
+        }, view);
+        await page.goto('/accounts');
+        const gemini = page.locator('div[title="Gemini (共享池)"]');
+        const other = page.locator('div[title="Claude / GPT (共享池)"]');
+        await expect(gemini).toContainText('90%');
+        await expect(other).toContainText('0%');
+        await page.getByTitle('7 天配额', { exact: true }).click();
+        await expect(gemini).toContainText('30%');
+        await expect(other).toContainText('70%');
+    });
+}

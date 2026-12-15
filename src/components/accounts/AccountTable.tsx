@@ -1,6 +1,6 @@
-import { weeklyQuotaItems, modelQuotaForWindow, modelQuotaPoolKind } from '../../utils/menuBarQuota';
+import { groupQuotaItems, modelQuotaForWindow, modelQuotaPoolKind } from '../../utils/menuBarQuota';
 import type { BucketValuation } from '../../utils/quotaValuation';
-import { findBucketForWeekly, findBucketFor5h, formatValuationDisplay, formatValuationStructured } from '../../utils/quotaValuation';
+import { findBucketFor5h, formatValuationDisplay, formatValuationStructured } from '../../utils/quotaValuation';
 /**
  * 账号表格组件
  * 支持拖拽排序功能，用户可以通过拖拽行来调整账号顺序
@@ -34,12 +34,10 @@ import {
     Diamond,
     Gem,
     Circle,
-    Sparkles,
     Tag,
     Clock,
     Activity,
     Bot,
-    BrainCircuit,
     ArrowUpDown,
     ArrowUp,
     ArrowDown,
@@ -50,6 +48,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '../../utils/cn';
 
 import { useConfigStore } from '../../stores/useConfigStore';
+import { GroupQuotaRows } from './GroupQuotaRows';
 import { QuotaItem } from './QuotaItem';
 import { getDisplayQuotaModels } from '../../config/modelConfig';
 import { categorizeModel, getModelProtectionKey } from '../../utils/modelCategory';
@@ -144,18 +143,11 @@ function isModelProtected(protectedModels: string[] | undefined, modelName: stri
 function extractAccountResetTime(account: Account, quotaWindow?: '5h' | 'weekly'): number | null {
     let earliestTime: number | null = null;
 
-    if (quotaWindow === 'weekly') {
-        const groups = account.quota?.quota_groups || [];
-        for (const group of groups) {
-            for (const bucket of group.buckets || []) {
-                const isWeekly = bucket.window.toLowerCase().includes('week') || bucket.bucket_id.toLowerCase().includes('week');
-                if (isWeekly && bucket.reset_time) {
-                    const t = new Date(bucket.reset_time).getTime();
-                    if (!isNaN(t) && (earliestTime === null || t < earliestTime)) {
-                        earliestTime = t;
-                    }
-                }
-            }
+    const items = groupQuotaItems(account.quota, quotaWindow);
+    if (items.length || quotaWindow === 'weekly') {
+        for (const item of items) {
+            const time = Date.parse(item.resetTime);
+            if (Number.isFinite(time) && (earliestTime === null || time < earliestTime)) earliestTime = time;
         }
     } else {
         // Sort by the displayed window, never by a fused weekly limit in the 5h view.
@@ -293,14 +285,7 @@ function AccountRowContent({
     const { config } = useConfigStore();
     const validationBlockedLabel = getValidationBlockedStatusLabel(account.validation_blocked_reason, t);
 
-    // 解析周配额项 (当处于 weekly 视图时)
-    const weeklyItems = useMemo(() => {
-        if (quotaWindow !== 'weekly') return [];
-        return weeklyQuotaItems(account.quota).map(item => ({ ...item,
-            poolBadge: item.shared ? t('accounts.shared_pool') : t('accounts.dedicated_pool'),
-            Icon: item.isClaude ? BrainCircuit : Sparkles,
-        }));
-    }, [quotaWindow, account.quota?.quota_groups, t]);
+    const groupItems = groupQuotaItems(account.quota, quotaWindow);
 
     // 获取统一解析后的展示模型列表 (严格对齐用户自定义勾选)
     const displayModels = useMemo(() => {
@@ -415,47 +400,8 @@ function AccountRowContent({
                     </div>
                 ) : (
                     <div className="flex flex-col gap-1.5 py-0.5 w-full">
-                        {quotaWindow === 'weekly' && weeklyItems.length > 0 ? (
-                            weeklyItems.map((item) => {
-                                const bucketId = item.bucketId || item.id;
-                                const valuation = findBucketForWeekly(valuations, bucketId);
-                                const valStructured = config?.quota_valuation?.enabled !== false
-                                    ? formatValuationStructured(
-                                        valuation,
-                                        config?.quota_valuation?.currency ?? 'usd',
-                                        config?.quota_valuation?.display_mode ?? 'remaining',
-                                        i18n.language.startsWith('zh')
-                                    )
-                                    : null;
-                                const valDisplay = config?.quota_valuation?.enabled !== false
-                                    ? formatValuationDisplay(
-                                        valuation,
-                                        config?.quota_valuation?.currency ?? 'usd',
-                                        config?.quota_valuation?.display_mode ?? 'remaining',
-                                        i18n.language.startsWith('zh')
-                                    )
-                                    : null;
-                                return (
-                                    <QuotaItem
-                                        key={item.id}
-                                        label={
-                                            <span className="flex items-center gap-1.5 truncate">
-                                                <span>{item.title}</span>
-                                                <span className="shrink-0">
-                                                    {item.poolBadge}
-                                                </span>
-                                            </span>
-                                        }
-                                        title={`${item.title} (${item.poolBadge})`}
-                                        percentage={item.percentage}
-                                        resetTime={item.resetTime}
-                                        Icon={item.Icon}
-                                        valuationStructured={valStructured}
-                                        valuationLine={valDisplay?.line}
-                                        valuationTitle={valDisplay?.title}
-                                    />
-                                );
-                            })
+                        {groupItems.length > 0 ? (
+                            <GroupQuotaRows items={groupItems} updated={account.quota?.last_updated} valuations={valuations} />
                         ) : (
                             displayModels.map((model) => {
                                 const resolved = modelQuotaForWindow(model.data, account.quota, quotaWindow);

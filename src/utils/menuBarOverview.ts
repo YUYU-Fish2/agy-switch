@@ -14,6 +14,7 @@ export type MenuBarSnapshot = Omit<DashboardSnapshot, 'current_identity_source'>
 export type QuotaReason = 'disabled' | 'blocked' | 'forbidden' | 'unreadable' | 'stale' | 'protected' | 'unknown' | 'expired' | 'conflict';
 export interface FamilyQuota {
   remaining: number | null;
+  previous?: number;
   reason: QuotaReason | null;
   resets: string[];
   pools: number;
@@ -40,9 +41,9 @@ export function menuBarAccount(account: DashboardAccount, now: number, staleMinu
     : account.disabled ? 'disabled' : blocked ? 'blocked' : account.quota?.is_forbidden ? 'forbidden' : null;
   const timestamp = account.quota?.last_updated;
   const interval = Number.isFinite(staleMinutes) && staleMinutes > 0 ? staleMinutes : 15;
-  const stale = !timestamp || !Number.isFinite(timestamp) || timestamp * 1000 > now + 300_000
-    || now - timestamp * 1000 > Math.max(60_000, interval * 60_000);
-  const blockedData = unavailable || (stale ? 'stale' : account.protected_models.length ? 'protected' : null);
+  const invalidTime = !timestamp || !Number.isFinite(timestamp) || timestamp <= 0 || timestamp * 1000 > now + 300_000;
+  const stale = !invalidTime && now - timestamp * 1000 > Math.max(60_000, interval * 60_000);
+  const blockedData = unavailable || (account.protected_models.length ? 'protected' : invalidTime ? 'stale' : null);
   const pools = dashboardPools(account.quota).filter(pool => pool.source === 'group');
   // A bucket named as two independent families is ambiguous, even if the two
   // observations agree. The dashboard deduplicates it; aggregation must not guess ownership.
@@ -63,8 +64,11 @@ export function menuBarAccount(account: DashboardAccount, now: number, staleMinu
     const rows = pools.flatMap(pool => pool.windows.filter(row => row.kind === family && row.window.trim().toLowerCase() === window));
     if (!rows.length || rows.some(row => row.remaining === null || row.key.startsWith('unidentified:'))) return unknown(rows.some(row => row.conflict) ? 'conflict' : 'unknown');
     if (rows.some(row => !validReset(row.resetTime, now))) return unknown(rows.some(row => Number.isFinite(Date.parse(row.resetTime)) && Date.parse(row.resetTime) <= now) ? 'expired' : 'unknown');
-    return { remaining: rows.reduce((sum, row) => sum + (row.remaining as number), 0) / rows.length,
-      reason: null, resets: [...new Set(rows.map(row => row.resetTime))], pools: rows.length };
+    const mean = rows.reduce((sum, row) => sum + (row.remaining as number), 0) / rows.length;
+    // A dated observation can be shown separately until reset. Aggregates and
+    // availability must continue to see an unknown current balance.
+    if (stale) return { ...unknown('stale'), previous: mean };
+    return { remaining: mean, reason: null, resets: [...new Set(rows.map(row => row.resetTime))], pools: rows.length };
   }
   return { account, switchable: !unavailable,
     argonWeekly: quota('argon', 'weekly'), argonReported: pools.some(pool => pool.windows.some(row => row.kind === 'argon')),

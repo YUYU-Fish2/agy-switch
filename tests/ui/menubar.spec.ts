@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
     let appearance: any = { platform: 'macos', native_material: true, material_kind: 'liquid_glass', reduced_transparency: false, high_contrast: false };
     let status: any = { phase: 'disabled', reason: null, source_account_id: 'B', source_email: 'b@example.invalid', target_account_id: 'A', target_email: 'a@example.invalid', remaining_percentage: 6, pending_id: null, mode: 'wait', process_state: 'running', last_checked: now };
     const emit = (event: string, payload: any = {}) => Object.entries(listeners).forEach(([id, listener]) => { if (listener.event === event) callbacks[listener.handler]?.({ id: Number(id), event, payload }); });
-    w.__menuFixture = { calls, emit, setArgon: () => { accounts[1].quota.groups.push({ display_name: 'Gemini 4 Argon', buckets: [{ bucket_id: 'gemini-argon-wtu-weekly', window: 'weekly', remaining_fraction: .1, reset_time: new Date(Date.now() + 86400000).toISOString() }] }); emit('menubar://data-updated'); }, setUsage: (next: any) => { usage = next; emit('menubar://opened'); }, current: () => current, setIdentity: (id: string | null, source = 'running_app') => { current = id; identity = source; emit('menubar://opened'); }, empty: () => { accounts = []; current = null; emit('menubar://data-updated'); }, failRead: () => { failRead = true; emit('menubar://data-updated'); }, recover: () => { failRead = false; emit('menubar://data-updated'); }, failRefresh: () => { failRefresh = true; }, failSave: () => { failSave = true; }, holdSwitch: () => { hold = true; }, releaseSwitch: () => release?.(), setStatus: (patch: any) => { status = { ...status, ...patch }; emit('menubar://opened'); }, setPreferences: (patch: any) => { preferences = { ...preferences, ...patch.menu_bar, ...(patch.scope ? { quota_scope: patch.scope } : {}) }; theme = patch.theme || theme; language = patch.language || language; emit('config://updated'); }, setLabel: (index: number, label: string | null) => { accounts[index].custom_label = label; emit('menubar://data-updated'); }, setAppearance: (patch: any) => { appearance = { ...appearance, ...patch }; emit('menubar://appearance', appearance); }, manyModels: () => { accounts[0].quota.models = Array.from({length: 14}, (_, i) => ({ name: 'extra-model-' + i, display_name: null, percentage: 50, reset_time: new Date(Date.now() + 7200000).toISOString(), inferred_bucket_id: null })); emit('menubar://data-updated'); } };
+    w.__menuFixture = { calls, emit, clearQuota: () => { accounts.forEach(a => { a.quota = null; }); emit('menubar://data-updated'); }, setArgon: () => { accounts[1].quota.groups.push({ display_name: 'Gemini 4 Argon', buckets: [{ bucket_id: 'gemini-argon-wtu-weekly', window: 'weekly', remaining_fraction: .1, reset_time: new Date(Date.now() + 86400000).toISOString() }] }); emit('menubar://data-updated'); }, setUsage: (next: any) => { usage = next; emit('menubar://opened'); }, current: () => current, setIdentity: (id: string | null, source = 'running_app') => { current = id; identity = source; emit('menubar://opened'); }, empty: () => { accounts = []; current = null; emit('menubar://data-updated'); }, failRead: () => { failRead = true; emit('menubar://data-updated'); }, recover: () => { failRead = false; emit('menubar://data-updated'); }, failRefresh: () => { failRefresh = true; }, failSave: () => { failSave = true; }, holdSwitch: () => { hold = true; }, releaseSwitch: () => release?.(), setStatus: (patch: any) => { status = { ...status, ...patch }; emit('menubar://opened'); }, setPreferences: (patch: any) => { preferences = { ...preferences, ...patch.menu_bar, ...(patch.scope ? { quota_scope: patch.scope } : {}) }; theme = patch.theme || theme; language = patch.language || language; emit('config://updated'); }, setLabel: (index: number, label: string | null) => { accounts[index].custom_label = label; emit('menubar://data-updated'); }, setAppearance: (patch: any) => { appearance = { ...appearance, ...patch }; emit('menubar://appearance', appearance); }, manyModels: () => { accounts[0].quota.models = Array.from({length: 14}, (_, i) => ({ name: 'extra-model-' + i, display_name: null, percentage: 50, reset_time: new Date(Date.now() + 7200000).toISOString(), inferred_bucket_id: null })); emit('menubar://data-updated'); } };
     w.__TAURI_INTERNALS__ = {
       transformCallback: (fn: Function) => { const id = sequence++; callbacks[id] = fn; return id; }, unregisterCallback: (id: number) => { delete callbacks[id]; }, convertFileSrc: (s: string) => s,
       metadata: { currentWindow: { label: 'menubar' }, currentWebview: { label: 'menubar' } },
@@ -31,7 +31,16 @@ test.beforeEach(async ({ page }) => {
         if (cmd === 'get_auto_switch_status' || cmd === 'check_auto_switch_now') return status;
         if (cmd === 'cancel_auto_switch') { if (args.pendingId !== status.pending_id) throw new Error('Stale cancellation'); status = { ...status, phase: 'canceled', reason: 'canceled_until_recovery', pending_id: null }; return status; }
         if (cmd === 'switch_account') { if (hold) await new Promise<void>(resolve => { release = resolve; }); current = args.accountId; emit('tray://account-switched'); return; }
-        if (cmd === 'refresh_all_quotas') return { total: accounts.length, success: failRefresh ? 0 : accounts.length, failed: failRefresh ? accounts.length : 0, details: [] };
+        if (cmd === 'query_official_usage') {
+          if (failRefresh) throw new Error('CLI unavailable');
+          accounts[0] = account('A', 67, 42);
+          accounts[0].quota.groups.forEach((group: any, i: number) => group.buckets.forEach((b: any) => {
+            b.bucket_id = (i ? '3p-' : 'gemini-') + b.window;
+            if (b.window === 'weekly') b.remaining_fraction = i ? 0 : .86;
+          }));
+          emit('menubar://data-updated');
+          return { account_id: 'A', observed_at: now, source: 'agy usage --json', rows: [] };
+        }
         if (cmd === 'set_menu_bar_preferences') { if (failSave) throw new Error('Fixture save failure'); preferences = { ...preferences, ...args.patch, ...(args.quotaScope ? { quota_scope: args.quotaScope } : {}) }; localStorage.setItem('fixture-menu-preferences', JSON.stringify(preferences)); emit('config://updated'); return preferences; }
         if (cmd === 'get_desktop_settings') return { platform: 'macos', tray_available: true, autostart_supported: true, launch_at_login: false, hide_dock_icon: false, start_minimized: false };
         if (cmd === 'list_accounts') return accounts; if (cmd === 'get_current_account') return null;
@@ -74,6 +83,23 @@ test('dedicated Argon weekly rows do not change shared summaries or clip compact
       while (await page.getByRole('button', { name: language === 'zh' ? '上一页' : 'Previous page' }).isEnabled()) await page.getByRole('button', { name: language === 'zh' ? '上一页' : 'Previous page' }).click();
     }
   }
+});
+
+test('manual CLI check fills the matched account and both aggregates without switching', async ({ page }, info) => {
+  await page.evaluate(() => (window as any).__menuFixture.clearQuota());
+  await expect(page.locator('.mb-availability')).toHaveText(['暂无有效数据', '暂无有效数据']);
+  expect(await calls(page, 'query_official_usage')).toHaveLength(0);
+  await page.getByRole('button', { name: '查询当前 CLI 额度' }).click();
+  const row = page.locator('.mb-account-row').filter({ hasText: 'a@example.invalid' });
+  await expect(row.locator('.mb-checked')).toContainText('查询于');
+  await expect(row.locator('.mb-mini.gemini strong')).toHaveText(['67%', '86%']);
+  await expect(row.locator('.mb-mini.other strong')).toHaveText(['42%', '0%']);
+  await expect(page.locator('.mb-aggregate strong')).toHaveText(['55%', '43%']);
+  await expect(page.locator('.mb-account-row.current')).toContainText('b@example.invalid');
+  expect(await calls(page, 'query_official_usage')).toHaveLength(1);
+  expect(await calls(page, 'switch_account')).toHaveLength(0);
+  await bounded(page);
+  await page.screenshot({ path: info.outputPath('matched-usage.png') });
 });
 
 test('overview shows both independent windows and account labels do not navigate or switch', async ({ page }, info) => {
@@ -133,13 +159,13 @@ test('English unknown identity stays explicit in the compact menu', async ({ pag
   await expect(page.locator('.mb-account-row.current')).toContainText('a@example.invalid');
   await expect(page.getByRole('status')).toHaveCount(0);
 });
-test('switch locks and coordinator cancellation preserve safety; partial refresh remains explicit', async ({ page }) => {
+test('switch locks and coordinator cancellation preserve safety; CLI failure remains explicit', async ({ page }) => {
   await page.evaluate(() => (window as any).__menuFixture.holdSwitch()); await page.getByRole('button', { name: '切换到 账号 A' }).click(); await expect(page.getByRole('button', { name: '切换到 账号 A' })).toBeDisabled(); expect(await calls(page, 'switch_account')).toHaveLength(1);
   await page.locator('.mb-account-label').filter({ hasText: 'b@example.invalid' }).click(); await page.evaluate(() => (window as any).__menuFixture.releaseSwitch()); await expect.poll(() => page.evaluate(() => (window as any).__menuFixture.current())).toBe('A'); await expect(page.getByText('b@example.invalid', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '返回总览' })).toHaveCount(0);
   await page.evaluate(() => (window as any).__menuFixture.setStatus({ phase: 'pending', reason: 'clients_running', pending_id: 'fixture-request' })); await page.getByRole('button', { name: '查看低额度换号详情' }).click();
   await expect(page.getByText(/读取实时任务状态/)).toBeVisible(); await page.getByRole('button', { name: '取消本次换号', exact: true }).click(); await expect.poll(async () => (await calls(page, 'cancel_auto_switch'))[0]?.args.pendingId).toBe('fixture-request');
-  await page.getByRole('button', { name: '返回总览' }).click(); await page.evaluate(() => (window as any).__menuFixture.failRefresh()); await page.getByRole('button', { name: '刷新全部额度' }).click(); await expect(page.getByRole('alert')).toContainText('7 个账号刷新失败');
+  await page.getByRole('button', { name: '返回总览' }).click(); await page.evaluate(() => (window as any).__menuFixture.failRefresh()); await page.getByRole('button', { name: '查询当前 CLI 额度' }).click(); await expect(page.getByRole('alert')).toContainText('请检查官方 agy 版本及登录状态');
 });
 test('scope, language and accessibility material respond to backend events and settings persist with rollback on failure', async ({ page }, info) => {
   await page.evaluate(() => (window as any).__menuFixture.setPreferences({ scope: 'gemini', theme: 'dark' })); await expect(page.locator('.mb-aggregate strong')).toHaveText(['56%', '56%']);

@@ -96,7 +96,7 @@ agy-switch              # 命令行看板
 1. 在账号页添加邮箱。已有账号可直接使用。
 2. 点击“前往官方登录”。Windows 检测到匹配的 Chrome 配置时会尝试发起官方 agy 登录。请核对 Google 页面显示的邮箱。如需授权码，只输入到官方 agy 终端。
 3. 在 Antigravity 内核对实际登录账号。CLI 登录和 App 登录可能不同。
-4. 点击“查当前 CLI 额度”。没有可确认的邮箱时只显示本次结果。
+4. 点击“查当前 CLI 额度”或托盘右上角的刷新按钮。查询前后登录邮箱一致且唯一匹配本地账号时，更新该行的 5 小时和每周额度。其他账号需在官方 CLI 登录后各查一次。
 
 语言和主题设置只作用于 Switch 本身。此版本不再读取旧版的 App 汉化设置。
 
@@ -133,7 +133,7 @@ agy-switch switch user@example.com
 
 接口返回的 Gemini 4 Argon 周额度或 Gemini 4 Carbon 额度会独立展示，不混入普通 Gemini 共享池；是否可见取决于账号接口实际返回的数据。[数据来源与限制](docs/quota-pools.md)
 
-仅调用官方 agy usage --json，不能按任意邮箱查额度。
+通过官方 agy login --status 核对身份，agy usage --json 只查当前会话。无法确认归属时仅展示本次结果。
 
 ### 费用估算
 

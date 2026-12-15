@@ -1,17 +1,18 @@
-import { weeklyQuotaItems, modelQuotaForWindow, modelQuotaPoolKind } from '../../utils/menuBarQuota';
+import { groupQuotaItems, modelQuotaForWindow, modelQuotaPoolKind } from '../../utils/menuBarQuota';
 import { useMemo } from 'react';
-import { ArrowRightLeft, Trash2, Lock, Ban, Diamond, Gem, Circle, Sparkles, Tag, Clock, GripVertical, BrainCircuit, CheckCircle2, Activity } from 'lucide-react';
+import { ArrowRightLeft, Trash2, Lock, Ban, Diamond, Gem, Circle, Tag, Clock, GripVertical, CheckCircle2, Activity } from 'lucide-react';
 import { Account } from '../../types/account';
 import { cn } from '../../utils/cn';
 import { useTranslation } from 'react-i18next';
 import { useConfigStore } from '../../stores/useConfigStore';
+import { GroupQuotaRows } from './GroupQuotaRows';
 import { QuotaItem } from './QuotaItem';
 import { getDisplayQuotaModels } from '../../config/modelConfig';
 import { getValidationBlockedStatusLabel } from './accountValidationStatus';
 import AccountSelection from './AccountSelection';
 import { getAccountTier } from '../../utils/accountTier';
 import type { BucketValuation } from '../../utils/quotaValuation';
-import { findBucketForWeekly, findBucketFor5h, formatValuationDisplay, formatValuationStructured } from '../../utils/quotaValuation';
+import { findBucketFor5h, formatValuationDisplay, formatValuationStructured } from '../../utils/quotaValuation';
 
 interface AccountCardProps {
     account: Account;
@@ -60,14 +61,7 @@ function AccountCard({
         return getDisplayQuotaModels(account.quota?.models, config?.pinned_quota_models?.models);
     }, [config?.pinned_quota_models?.models, account.quota?.models]);
 
-    // 解析周配额项 (当处于 weekly 视图时)
-    const weeklyItems = useMemo(() => {
-        if (quotaWindow !== 'weekly') return [];
-        return weeklyQuotaItems(account.quota).map(item => ({ ...item,
-            poolBadge: item.shared ? t('accounts.shared_pool') : t('accounts.dedicated_pool'),
-            Icon: item.isClaude ? BrainCircuit : Sparkles,
-        }));
-    }, [quotaWindow, account.quota?.quota_groups, t]);
+    const groupItems = groupQuotaItems(account.quota, quotaWindow);
 
     const isModelProtected = (key?: string) => {
         if (!config?.quota_protection?.enabled) return false;
@@ -203,48 +197,9 @@ function AccountCard({
                             </span>
                         </div>
                     </div>
-                ) : quotaWindow === 'weekly' && weeklyItems.length > 0 ? (
+                ) : groupItems.length > 0 ? (
                     <div className="grid grid-cols-1 gap-2 content-start my-auto">
-                        {weeklyItems.map((item) => {
-                            const bucketId = item.bucketId || item.id;
-                            const valuation = findBucketForWeekly(valuations, bucketId);
-                            const valStructured = config?.quota_valuation?.enabled !== false
-                                ? formatValuationStructured(
-                                    valuation,
-                                    config?.quota_valuation?.currency ?? 'usd',
-                                    config?.quota_valuation?.display_mode ?? 'remaining',
-                                    i18n.language.startsWith('zh')
-                                )
-                                : null;
-                            const valDisplay = config?.quota_valuation?.enabled !== false
-                                ? formatValuationDisplay(
-                                    valuation,
-                                    config?.quota_valuation?.currency ?? 'usd',
-                                    config?.quota_valuation?.display_mode ?? 'remaining',
-                                    i18n.language.startsWith('zh')
-                                )
-                                : null;
-                            return (
-                                <QuotaItem
-                                    key={item.id}
-                                    label={
-                                        <span className="flex items-center gap-1.5 truncate">
-                                            <span>{item.title}</span>
-                                            <span className="shrink-0">
-                                                {item.poolBadge}
-                                            </span>
-                                        </span>
-                                    }
-                                    title={`${item.title} (${item.poolBadge})`}
-                                    percentage={item.percentage}
-                                    resetTime={item.resetTime}
-                                    Icon={item.Icon}
-                                    valuationStructured={valStructured}
-                                    valuationLine={valDisplay?.line}
-                                    valuationTitle={valDisplay?.title}
-                                />
-                            );
-                        })}
+                        <GroupQuotaRows items={groupItems} updated={account.quota?.last_updated} valuations={valuations} />
                     </div>
                 ) : (
                     <div className="grid grid-cols-1 gap-2 content-start my-auto">
