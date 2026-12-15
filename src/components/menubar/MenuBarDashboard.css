@@ -55,6 +55,7 @@
 .mb-meter.unknown { opacity: .65; }
 .mb-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mb-account-heading { display: flex; flex-direction: row; justify-content: space-between; align-items: baseline; gap: 5px; color: var(--mb-muted); font-size: 10px; margin-bottom: 4px; flex: none; }
+.mb-account-heading .mb-reload { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; margin-right: auto; color: var(--mb-text); }
 .mb-account-heading strong { color: var(--mb-text); font-size: 12px; font-weight: 600; }
 .mb-accounts { flex: 1; min-height: 0; }
 .mb-account-row { position: relative; height: 80px; box-sizing: border-box; padding: 6px 0; border-bottom: 1px solid var(--mb-line); margin-bottom: 6px; }

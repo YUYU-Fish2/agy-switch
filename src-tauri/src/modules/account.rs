@@ -921,6 +921,7 @@ pub fn delete_account(account_id: &str) -> Result<(), String> {
         .map_err(|e| format!("failed_to_acquire_lock: {}", e))?;
     let mut index = load_account_index()?;
 
+    let deleted = index.accounts.iter().find(|s| s.id == account_id).map(|s| s.email.clone());
     // Remove from index
     let original_len = index.accounts.len();
     index.accounts.retain(|s| s.id != account_id);
@@ -937,6 +938,9 @@ pub fn delete_account(account_id: &str) -> Result<(), String> {
 
     save_account_index(&index)?;
 
+    if let Some(email) = deleted {
+        super::statusline::forget(&get_data_dir()?, account_id, &email);
+    }
     // Delete account file
     let accounts_dir = get_accounts_dir()?;
     let account_path = accounts_dir.join(format!("{}.json", account_id));
@@ -959,6 +963,9 @@ pub fn delete_accounts(account_ids: &[String]) -> Result<(), String> {
     let accounts_dir = get_accounts_dir()?;
 
     for account_id in account_ids {
+        if let Some(row) = index.accounts.iter().find(|s| &s.id == account_id) {
+            super::statusline::forget(&get_data_dir()?, account_id, &row.email);
+        }
         // Remove from index
         index.accounts.retain(|s| &s.id != account_id);
         clear_target_selection(&mut index, account_id);

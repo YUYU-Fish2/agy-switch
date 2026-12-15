@@ -65,6 +65,31 @@ It uses `agy login --status` to [verify grouped results](account-scopes.md). JSO
 source, observation time, sanitized rows and an optional matched account ID.
 No internal account endpoint is used as a fallback.
 
+## Passive quota updates
+
+Optionally add the following entry in `~/.gemini/antigravity-cli/settings.json`.
+Use the absolute path to your trusted Switch console executable. The example uses
+a path without spaces. Keep the other settings and back up the file first.
+Do not replace an existing custom command without reviewing it.
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "C:\\Tools\\agy-switch.exe statusline",
+    "stack_with_default": true
+  }
+}
+```
+
+Restart the interactive CLI to pick up the change. The helper consumes JSON on
+standard input, prints nothing and quietly skips missing or invalid data.
+The built-in status line stays enabled. Remove only this entry before uninstalling
+Switch or to disable the integration. See [cache behavior](account-scopes.md#passive-cli-quota-updates).
+
+Test with `node scripts/test-statusline.mjs PATH_TO_SWITCH_CONSOLE`. The test
+uses an isolated temporary data folder and synthetic StatusLine payloads.
+
 ## Policy, ordering and updates
 
 The effective automatic policy is always disabled. Enabling it fails. Other policy

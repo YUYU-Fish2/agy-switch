@@ -63,6 +63,7 @@ export default function MenuBarDashboard() {
   const [appearance, setAppearance] = useState<Appearance | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [cacheLoaded, setCacheLoaded] = useState(false);
   const [session, setSession] = useState<OfficialUsage | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -151,6 +152,11 @@ export default function MenuBarDashboard() {
   const busy = refreshing || Boolean(switching) || lowQuota.busy || lowQuota.status?.phase === 'switching';
   const openPage = (page: string) => { if (isTauri()) void request('open_app_page', { page }); };
   const refreshLabel = zh ? '查询当前 CLI 额度' : 'Check current CLI usage';
+  useEffect(() => {
+    if (!cacheLoaded) return;
+    const timer = window.setTimeout(() => setCacheLoaded(false), 1600);
+    return () => clearTimeout(timer);
+  }, [cacheLoaded]);
   const refresh = async () => {
     if (operation.current || busy) return;
     operation.current = true; setRefreshing(true); setError('');
@@ -197,7 +203,13 @@ export default function MenuBarDashboard() {
     {!detail && lowQuota.visible && <button className="mb-switch-banner" aria-label={zh ? '查看低额度换号详情' : 'View auto-switch details'} onClick={() => setDetail('switch')}><ArrowLeftRight size={13} /><span>{lowQuota.readError ? t('auto_switch.status_failed') : t('auto_switch.reasons.' + (lowQuota.status?.reason || 'checking'), { defaultValue: t('auto_switch.reasons.state_unavailable') })}</span><ChevronRight size={12} /></button>}
     <div className="mb-content" ref={content}>
       {detail === 'switch' ? <MenuBarSwitchDetails state={lowQuota} openSettings={() => openPage('settings')} /> : <>
-        <div className="mb-account-heading"><strong>{zh ? '账号列表' : 'Accounts'}</strong><span>{zh ? accounts.length + ' 个账号' : accounts.length + ' accounts'}{snapshot && (snapshot.current_identity_source === 'unavailable' || (snapshot.current_identity_source === 'running_app' && !snapshot.current_account_id)) && <span role="status">{'  ' + t('tray.identity_unavailable')}</span>}</span></div>
+        <div className="mb-account-heading"><strong>{zh ? '账号列表' : 'Accounts'}</strong>
+          <button className="mb-reload" disabled={busy || loading} title={t('accounts.reload_cached_hint')}
+            aria-label={t('accounts.reload_cached')} onClick={async () => { if (await reload()) setCacheLoaded(true); }}>
+            {cacheLoaded ? <CheckCircle2 size={11} /> : <RefreshCw size={11} />}
+            {t(cacheLoaded ? 'accounts.cache_loaded' : 'accounts.reload_cached')}
+          </button>
+          <span>{zh ? accounts.length + ' 个账号' : accounts.length + ' accounts'}{snapshot && (snapshot.current_identity_source === 'unavailable' || (snapshot.current_identity_source === 'running_app' && !snapshot.current_account_id)) && <span role="status">{'  ' + t('tray.identity_unavailable')}</span>}</span></div>
         <div className="mb-accounts">{loading ? <div className="mb-empty"><Loader2 size={18} className="animate-spin" />{zh ? '正在读取' : 'Loading'}</div> : !accounts.length ? <div className="mb-empty">{error ? zh ? '暂无可读取的数据' : 'Data unavailable' : zh ? '添加账号后显示额度' : 'Add accounts to see quotas'}<button onClick={() => openPage('accounts')}>{zh ? '管理账号' : 'Manage accounts'}</button></div> : visible.map(view => {
           const account = view.account; const selected = account.id === snapshot?.current_account_id;
           const history = periods.some(period => families.some(family => view.windows[period][family].previous !== undefined));

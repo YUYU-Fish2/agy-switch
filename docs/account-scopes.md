@@ -36,6 +36,25 @@ The Windows/Linux tray and Accounts page show the last observation time.
 Older grouped readings are marked as historical until their individual reset
 times. They do not count toward current availability or mean remaining quota.
 
+## Passive CLI quota updates
+
+The optional [official StatusLine callback](https://antigravity.google/docs/cli/statusline/)
+can supply the signed-in email and model quota together. During interactive CLI
+use, `agy-switch statusline` reads at most 256 KiB from stdin. It never launches
+a client, reads credentials, writes account files, or requests a quota. It ignores
+unmatched accounts, ambiguous identities, API key mode and unavailable readings.
+The helper receives session metadata, including paths, but saves only recognized
+quota groups and a local observation time. The cache filename in the Switch data
+directory uses a digest of the account ID and email. This local cache is a display
+hint, not proof of authentication or a reason to switch accounts.
+
+Switch prefers a newer observation over an older manual reading. Repeated identical
+data does not renew its timestamp. Each bucket disappears at its reset. An update
+time is when the local reading changed, not a verified server fetch time.
+Opening the tray, focusing Accounts or choosing **Reload all caches** reads all
+local observations. Inactive accounts and App-only usage require a new observation
+or a manual CLI check. For setup and removal, see [CLI configuration](cli.md#passive-quota-updates).
+
 ## Network routing
 
 Network settings default to the system proxy. Explicit HTTP/HTTPS/ALL_PROXY

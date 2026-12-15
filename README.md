@@ -98,6 +98,8 @@ For terminal use only, download the **Linux AMD64 console tarball**. Desktop tra
 3. Check the active account in Antigravity. CLI and App sessions may differ.
 4. Choose Check CLI usage or refresh from the tray. A verified unique match updates the five-hour and weekly bars. Repeat after signing in to each account in the official CLI.
 
+With the optional [StatusLine integration](docs/cli.md#passive-quota-updates), normal CLI use updates the matching account locally. **Reload all caches** reads saved observations without a live quota query.
+
 Language and theme preferences apply to Switch only. This build ignores the old App translation setting.
 
 ## Everyday use

@@ -152,6 +152,17 @@ impl Snapshot {
                     "An account ID does not match its index entry.",
                 ));
             }
+            let prior = account.quota.as_ref();
+            if !account.disabled && !account.validation_blocked && !prior.is_some_and(|q| q.is_forbidden) {
+                if let Some(mut quota) = crate::modules::statusline::latest(
+                    root, &account.id, &account.email, prior.map_or(0, |q| q.last_updated),
+                ) {
+                    quota.subscription_tier = prior.and_then(|q| q.subscription_tier.clone());
+                    if let Ok(view) = serde_json::to_value(quota).and_then(serde_json::from_value) {
+                        account.quota = Some(view);
+                    }
+                }
+            }
             let selected = if target == "ide" {
                 index.current_ide_account_id.as_ref().or_else(|| (index.current_target_ide.as_deref() == Some("ide")).then_some(index.current_account_id.as_ref()).flatten())
             } else if matches!(index.current_target_ide.as_deref(), Some("ide" | "vscode")) {

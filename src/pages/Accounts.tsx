@@ -4,6 +4,7 @@ import {
   Activity,
   Calendar,
   Clock,
+  HardDrive,
   LayoutGrid,
   List,
   RefreshCw,
@@ -168,9 +169,12 @@ function Accounts() {
     }
   }, []);
 
+  // Reloading local status must not trigger price or exchange-rate requests.
+  // Live refreshes already emit accounts://refreshed below.
+  const valuationAccountIds = accounts.map(account => account.id).join(',');
   useEffect(() => {
     void fetchValuations();
-  }, [fetchValuations, accounts, config?.quota_valuation]);
+  }, [fetchValuations, valuationAccountIds, config?.quota_valuation]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -187,6 +191,11 @@ function Accounts() {
   useEffect(() => {
     fetchAccounts();
     fetchCurrentAccount();
+    const onFocus = () => {
+      if (!useAccountStore.getState().loading) void fetchAccounts();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [fetchAccounts, fetchCurrentAccount]);
 
   // Reset pagination when view mode changes to avoid empty pages or confusion
@@ -616,6 +625,20 @@ function Accounts() {
               </button>
             </>
           )}
+
+          <button
+            className="px-2 py-2 text-xs font-medium rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            disabled={loading || isRefreshing}
+            title={t('accounts.reload_cached_hint')} aria-label={t('accounts.reload_cached')}
+            onClick={async () => {
+              await fetchAccounts();
+              const failed = Boolean(useAccountStore.getState().error);
+              showToast(t(failed ? 'accounts.cache_failed' : 'accounts.cache_loaded'), failed ? 'error' : 'success');
+            }}
+          >
+            <HardDrive className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">{t('accounts.reload_cached')}</span>
+          </button>
 
           <button
             className={`px-2.5 py-2 bg-blue-500 text-white text-xs font-medium rounded-lg hover:bg-blue-600 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 ${isRefreshing ? "opacity-70 cursor-not-allowed" : ""}`}

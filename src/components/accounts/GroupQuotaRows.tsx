@@ -30,8 +30,10 @@ export function GroupQuotaRows({ items, updated, valuations }: {
         {items.map(item => {
             const badge = t(item.shared ? 'accounts.shared_pool' : 'accounts.dedicated_pool');
             const percentage = validTime && Date.parse(item.resetTime) > now ? item.percentage : null;
-            const valuation = percentage !== null && !stale && prefs?.enabled !== false
+            const candidate = percentage !== null && !stale && prefs?.enabled !== false
                 ? findBucketForWeekly(valuations, item.bucketId) : undefined;
+            const valuation = candidate && candidate.remaining_fraction * 100 === percentage
+                && Date.parse(candidate.reset_time) === Date.parse(item.resetTime) ? candidate : undefined;
             const args = [valuation, prefs?.currency ?? 'usd', prefs?.display_mode ?? 'remaining', i18n.language.startsWith('zh')] as const;
             const display = valuation && formatValuationDisplay(...args);
             return <QuotaItem key={item.id} label={

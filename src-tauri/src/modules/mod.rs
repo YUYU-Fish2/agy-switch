@@ -1,6 +1,7 @@
 pub mod account;
 pub mod account_dashboard;
 pub(crate) mod official;
+pub(crate) mod statusline;
 pub mod account_usage;
 pub mod api_pricing;
 #[cfg(test)]

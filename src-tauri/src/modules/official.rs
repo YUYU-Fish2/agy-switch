@@ -10,7 +10,7 @@ use tokio::io::AsyncReadExt;
 
 const UNAVAILABLE: &str = "official_usage_unavailable";
 const INVALID: &str = "official_usage_unknown";
-const LIMIT: u64 = 256 * 1024;
+pub(super) const LIMIT: u64 = 256 * 1024;
 
 fn empty_token() -> TokenData {
     TokenData::new(
@@ -25,6 +25,11 @@ fn empty_token() -> TokenData {
     )
 }
 pub fn public_record(mut row: Account) -> Account {
+    if !row.disabled && !row.validation_blocked {
+        if let Ok(root) = crate::cli::data_dir() {
+            super::statusline::overlay(&root, &row.id, &row.email, &mut row.quota);
+        }
+    }
     row.token = empty_token();
     row.device_profile = None;
     row.validation_url = None;
@@ -217,6 +222,13 @@ impl Usage {
 }
 fn parse(bytes: &[u8], now: i64) -> Result<(Option<String>, Usage), String> {
     let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    parse_response(raw, now)
+}
+
+pub(super) fn parse_response(
+    raw: serde_json::Value,
+    now: i64,
+) -> Result<(Option<String>, Usage), String> {
     if ["error", "api_key", "apiKey"]
         .iter()
         .any(|k| raw.get(*k).is_some_and(|v| !v.is_null()))
@@ -298,7 +310,7 @@ fn parse(bytes: &[u8], now: i64) -> Result<(Option<String>, Usage), String> {
 }
 
 // Only known windows with a reset time can be represented in the account cache.
-fn snapshot(usage: &Usage) -> Option<QuotaData> {
+pub(super) fn snapshot(usage: &Usage) -> Option<QuotaData> {
     let mut groups: BTreeMap<String, Vec<QuotaBucket>> = BTreeMap::new();
     for r in &usage.rows {
         let Some((pool, window @ ("weekly" | "5h"))) = r.name.rsplit_once('-') else {

@@ -85,13 +85,24 @@ test('dedicated Argon weekly rows do not change shared summaries or clip compact
   }
 });
 
+test('reload all reads local observations without a CLI call or a switch', async ({ page }) => {
+  const before = (await calls(page, 'get_menu_bar_snapshot')).length;
+  const button = page.getByRole('button', { name: '刷新全部缓存' });
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect.poll(async () => (await calls(page, 'get_menu_bar_snapshot')).length).toBeGreaterThan(before);
+  expect(await calls(page, 'query_official_usage')).toHaveLength(0);
+  expect(await calls(page, 'switch_account')).toHaveLength(0);
+  await bounded(page);
+});
+
 test('manual CLI check fills the matched account and both aggregates without switching', async ({ page }, info) => {
   await page.evaluate(() => (window as any).__menuFixture.clearQuota());
   await expect(page.locator('.mb-availability')).toHaveText(['暂无有效数据', '暂无有效数据']);
   expect(await calls(page, 'query_official_usage')).toHaveLength(0);
   await page.getByRole('button', { name: '查询当前 CLI 额度' }).click();
   const row = page.locator('.mb-account-row').filter({ hasText: 'a@example.invalid' });
-  await expect(row.locator('.mb-checked')).toContainText('查询于');
+  await expect(row.locator('.mb-checked')).toContainText('更新于');
   await expect(row.locator('.mb-mini.gemini strong')).toHaveText(['67%', '86%']);
   await expect(row.locator('.mb-mini.other strong')).toHaveText(['42%', '0%']);
   await expect(page.locator('.mb-aggregate strong')).toHaveText(['55%', '43%']);

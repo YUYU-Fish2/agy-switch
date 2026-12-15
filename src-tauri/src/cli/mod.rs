@@ -8,7 +8,7 @@ mod workflows;
 use output::{AccountView, Snapshot};
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "agy-switch - Antigravity account management CLI\n\nUsage:\n  agy-switch                         Interactive dashboard / menu (TUI)\n  agy-switch accounts list [--json]\n  agy-switch current [--target app|ide] [--json]\n  agy-switch quota [ACCOUNT_ID|EMAIL] [--json]\n  agy-switch switch [ACCOUNT_ID|EMAIL] [--target app|ide|agy] [--json]\n  agy-switch stats [--json]\n  agy-switch refresh [--json]\n  agy-switch policy show [--json]\n  agy-switch policy set [OPTIONS] [--json]\n    --enabled false --mode wait|stop --strategy priority|round-robin\n    --reserve 1..98 --minimum 2..100 --model all|gemini|claude|MODEL_ID\n    --target app|app-cli|ide|vscode --candidates ID|EMAIL...\n    --clear-candidates\n  agy-switch policy order [ID|EMAIL...] [--json]\n  agy-switch accounts order [ID|EMAIL...] [--json]\n  agy-switch update check [--json]\n  agy-switch --help\n  agy-switch --version\n\nRead commands use local cached data only and never open the GUI or refresh tokens.\n'current' is agy-switch's recorded account, not a live credential-store check.\n'switch' requests official sign-in. The account remains unverified.\n'refresh' checks only the current CLI session via agy usage --json.\nAutomatic switching is disabled, including existing policies.\nUpdate checks contact GitHub but never download or install.\nOrdering requires every account (or selected candidate) exactly once.\nAccounts can be managed interactively via TUI or through the GUI. ABV_DATA_DIR overrides the data directory.\n";
+const HELP: &str = "agy-switch - Antigravity account management CLI\n\nUsage:\n  agy-switch                         Interactive dashboard / menu (TUI)\n  agy-switch accounts list [--json]\n  agy-switch current [--target app|ide] [--json]\n  agy-switch quota [ACCOUNT_ID|EMAIL] [--json]\n  agy-switch switch [ACCOUNT_ID|EMAIL] [--target app|ide|agy] [--json]\n  agy-switch stats [--json]\n  agy-switch refresh [--json]\n  agy-switch statusline                Cache official status JSON from stdin (local only)\n  agy-switch policy show [--json]\n  agy-switch policy set [OPTIONS] [--json]\n    --enabled false --mode wait|stop --strategy priority|round-robin\n    --reserve 1..98 --minimum 2..100 --model all|gemini|claude|MODEL_ID\n    --target app|app-cli|ide|vscode --candidates ID|EMAIL...\n    --clear-candidates\n  agy-switch policy order [ID|EMAIL...] [--json]\n  agy-switch accounts order [ID|EMAIL...] [--json]\n  agy-switch update check [--json]\n  agy-switch --help\n  agy-switch --version\n\nRead commands use local cached data only and never open the GUI or refresh tokens.\n'current' is agy-switch's recorded account, not a live credential-store check.\n'switch' requests official sign-in. The account remains unverified.\n'refresh' checks only the current CLI session via agy usage --json.\nAutomatic switching is disabled, including existing policies.\nUpdate checks contact GitHub but never download or install.\nOrdering requires every account (or selected candidate) exactly once.\nAccounts can be managed interactively via TUI or through the GUI. ABV_DATA_DIR overrides the data directory.\n";
 
 #[derive(Debug, PartialEq)]
 enum Command {
@@ -156,6 +156,15 @@ pub fn run_if_requested() -> Option<i32> {
 /// Console entry point: always selects CLI mode, even if the executable is renamed.
 pub fn run() -> i32 {
     let args: Vec<_> = std::env::args_os().collect();
+    if args.len() == 2 && args[1] == "statusline" {
+        use std::io::IsTerminal;
+        if !std::io::stdin().is_terminal() {
+            if let Ok(root) = data_dir() {
+                let _ = crate::modules::statusline::receive(&root, std::io::stdin().lock());
+            }
+        }
+        return 0;
+    }
     #[cfg(windows)]
     if args.len() == 4 && args[1] == "--official-session" && (args[3] == "app" || args[3] == "agy") {
         return crate::modules::chrome_profiles::console(args[2].to_str().unwrap_or_default(), args[3] == "app");

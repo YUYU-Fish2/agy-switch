@@ -1,6 +1,24 @@
 import { expect, test } from '@playwright/test';
 import { setupSettingsFixture } from './settings-fixture';
 
+test('account page reloads local observations on focus or request', async ({ page }) => {
+    await page.addInitScript(setupSettingsFixture, { language: 'zh' });
+    await page.goto('/accounts');
+    const button = page.getByRole('button', { name: '刷新全部缓存' });
+    await expect(button).toBeEnabled();
+    const count = (name: string) => page.evaluate(name => (window as any).__settingsFixture.calls.filter((call: any) => call.command === name).length, name);
+    const valuations = await count('get_account_quota_valuations');
+    const before = await count('list_accounts');
+    await button.click();
+    await expect.poll(() => count('list_accounts')).toBeGreaterThan(before);
+    const after = await count('list_accounts');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => count('list_accounts')).toBeGreaterThan(after);
+    expect(await count('get_account_quota_valuations')).toBe(valuations);
+    expect(await count('query_official_usage')).toBe(0);
+    expect(await count('switch_account')).toBe(0);
+});
+
 test('manual CLI usage displays anonymous buckets without selecting an account', async ({ page }) => {
     await page.addInitScript(setupSettingsFixture, { language: 'zh' });
     await page.goto('/accounts');

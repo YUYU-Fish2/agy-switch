@@ -231,7 +231,11 @@ pub fn snapshot_in_dir(data_dir: &Path) -> Result<DashboardSnapshot, String> {
                 entry.validation_blocked = view.validation_blocked;
                 entry.validation_blocked_until = view.validation_blocked_until;
                 entry.protected_models = view.protected_models;
-                entry.quota = view.quota.map(ReadOnlyQuota::from);
+                let mut quota = view.quota;
+                if !entry.disabled && !entry.validation_blocked {
+                    super::statusline::overlay(data_dir, &entry.id, &entry.email, &mut quota);
+                }
+                entry.quota = quota.map(ReadOnlyQuota::from);
             }
             Err(code) => entry.read_error = Some(code),
         }
